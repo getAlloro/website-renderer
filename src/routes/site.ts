@@ -31,6 +31,7 @@ import { resolveMemberGate, resolvePostGate, forceNoindex } from '../services/me
 import { readMemberToken, buildSignInRedirect } from '../middleware/memberSession';
 import { ensureLessonHook, isCoursesEnabled, withLessonHook } from '../services/lesson-hook.service';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
+import { withMembersDefaultStyle } from '../utils/members-default-style';
 import { renderPostBlockHtml } from '../utils/shortcodes';
 import { processTailwindCSS } from '../utils/tailwind';
 import { localizeVersionedImports } from '../utils/versionedImports';
@@ -733,7 +734,9 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   const readiness = await generationPublishedReadinessMarker(project, page);
   const assembled = await assembleHtml(project, page, servingHost);
   // The member home and courses pages carry courses hooks: give them the default course style.
-  const html = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
+  const withCourses = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
+  // The sign-in and application pages carry the members section: give them the default members style.
+  const html = project.members_enabled === true ? withMembersDefaultStyle(withCourses) : withCourses;
   if (readiness) {
     if (readiness !== await generationPublishedReadinessMarker(project, page)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
