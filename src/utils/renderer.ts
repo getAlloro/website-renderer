@@ -90,7 +90,9 @@ function buildFormScript(projectId: string, apiBase: string): string {
         var contents={};
         var inputs=form.querySelectorAll('input,select,textarea');
         inputs.forEach(function(el){
-          if(el.tabIndex===-1||el.type==='submit'||el.type==='hidden'||el.type==='button')return;
+          // Skip only our own spam trap. Drawn dropdowns and date pickers hide their real field
+          // with tabIndex -1, so a tabIndex rule would drop the visitor's answer.
+          if(el===hp||el.type==='submit'||el.type==='hidden'||el.type==='button')return;
           var label=el.getAttribute('data-label')||el.getAttribute('name')||el.getAttribute('placeholder')||'';
           if(!label)return;
           if(el.type==='checkbox'){

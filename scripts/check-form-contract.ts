@@ -58,10 +58,15 @@ check("D4: utm_source capped at 100", html.includes("slice(0,100)"));
 // silently drop the fields again.
 check("D5: fetch body is the payload object", html.includes("body:JSON.stringify(payload)"));
 
+// D6 — only the renderer's own spam trap is skipped. Drawn dropdowns and date
+// pickers hide their real field with tabIndex -1; a blanket tabIndex skip lost
+// those answers on 15 live sites (measured 2026-11-30).
+check("D6: skips only its own spam trap", html.includes("if(el===hp||") && !html.includes("el.tabIndex===-1"));
+
 if (FAILURES.length > 0) {
   process.stdout.write(`form-contract FAILED (${FAILURES.length}):\n`);
   for (const f of FAILURES) process.stdout.write(`  ✗ ${f}\n`);
   process.exit(1);
 }
 
-process.stdout.write("form-contract: 8/8 checks passed\n");
+process.stdout.write("form-contract: 9/9 checks passed\n");
