@@ -1,7 +1,8 @@
 /**
  * The player for a post's video link: the {{post.video_embed}} token, filled from the post's
  * `video_url` custom field. Moved out of utils/shortcodes.ts unchanged for the four hosted
- * providers (YouTube, Dailymotion, Vimeo, Loom), and extended with one more source
+ * providers (YouTube, Dailymotion, Vimeo, Loom; Vimeo now keeps an unlisted video's private
+ * code), and extended with one more source
  * (getAlloro/alloro plans/11192026-site-courses-library, T7): an MP4 or WebM file in the business's
  * own Alloro media library, played by the browser's own <video> player.
  *
@@ -50,6 +51,27 @@ function mediaLibraryFile(url: string): string | null {
   return parsed.href;
 }
 
+/**
+ * A Vimeo link's id, and the private code an unlisted video needs after it
+ * (`vimeo.com/ID/HASH`). `player.vimeo.com/video/ID` is the player address.
+ */
+const VIMEO_LINK = /vimeo\.com\/(?:video\/)?(\d+)(?:\/([A-Za-z0-9]+)(?=$|[/?#]))?/;
+/** The same private code passed as `?h=HASH` (or `&h=`, `&amp;h=` when pasted from HTML). */
+const VIMEO_HASH_PARAM = /(?:[?&]|&amp;)h=([A-Za-z0-9]+)(?=$|[&#])/;
+const VIMEO_PLAYER_BASE = 'https://player.vimeo.com/video/';
+
+/**
+ * The Vimeo player address for a link, keeping the private code so an unlisted video plays instead
+ * of showing "not found". Other link params are dropped, as before. Null when not a Vimeo video.
+ * Mirrors getAlloro/alloro src/controllers/user-website/user-website-utils/video-embed.ts.
+ */
+export function vimeoPlayerUrl(url: string): string | null {
+  const match = url.match(VIMEO_LINK);
+  if (!match) return null;
+  const hash = match[2] ?? url.match(VIMEO_HASH_PARAM)?.[1];
+  return `${VIMEO_PLAYER_BASE}${match[1]}${hash ? `?h=${hash}` : ''}`;
+}
+
 function frame(src: string, allow: string | null): string {
   const allowAttribute = allow ? ` allow="${allow}"` : '';
   return `<div style="${RESPONSIVE_FRAME}"><iframe src="${src}" style="${FILL}"${allowAttribute} allowfullscreen></iframe></div>`;
@@ -71,9 +93,9 @@ export function buildVideoEmbed(url: string): string {
   const dmMatch = url.match(/(?:dailymotion\.com\/video\/|dai\.ly\/)([\w]+)/);
   if (dmMatch) return frame(`https://www.dailymotion.com/embed/video/${dmMatch[1]}`, null);
 
-  // Vimeo: vimeo.com/ID
-  const vimeoMatch = url.match(/vimeo\.com\/(\d+)/);
-  if (vimeoMatch) return frame(`https://player.vimeo.com/video/${vimeoMatch[1]}`, 'autoplay;fullscreen;picture-in-picture');
+  // Vimeo: vimeo.com/ID, vimeo.com/ID/HASH (unlisted), player.vimeo.com/video/ID?h=HASH
+  const vimeoSrc = vimeoPlayerUrl(url);
+  if (vimeoSrc) return frame(vimeoSrc, 'autoplay;fullscreen;picture-in-picture');
 
   // Loom: loom.com/share/ID
   const loomMatch = url.match(/loom\.com\/share\/([\w]+)/);
