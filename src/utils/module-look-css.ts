@@ -1,0 +1,202 @@
+/**
+ * The stylesheet that gives a module section the site's look (getAlloro/alloro plans/12022026-module-look, T1).
+ *
+ * A Keystone site (ported shell or generated) carries one `<style data-keystone-layer>`: the v2 semantic classes,
+ * compiled utilities and the site's own tokens (colours, fonts), fenced in `@scope ([data-keystone]) { … }`. The
+ * sections a feature switch adds (store, booking, events …) are written in that same vocabulary, but no publisher
+ * marks them, so they sat outside the fence: no site colour, browser-default buttons.
+ *
+ * ⛔ NOT THE LAYER ITSELF. Marking a module `data-keystone` lets the unlayered layer beat the site's own CSS, which on
+ * a ported shell sits in `@layer components`: content moved from the site's edge (86 → 48 px on a live site) and
+ * headings shrank (72 → 35 px), measured in Chromium on 2026-12-02. So this derives a second sheet from the layer's
+ * text, scoped to the module marker on the section itself:
+ * - in the site's own `components` layer when the page has a ported shell, unlayered otherwise, so it competes with
+ *   the site's CSS on specificity instead of overriding all of it;
+ * - layout and type-size rules (`.section`, `.container`, `.h2` …) are wrapped in `:where()`. A site rule for the same
+ *   name wins; where the site has none, the layer's value is the floor. Width and shape are a later step (Q1 a);
+ * - the template's own colours and fonts never show: any palette colour or font the site's tokens don't name is reset
+ *   to the site's (inherited text, a transparent background, lines drawn from the text colour);
+ * - the layer's base rule (text colour and body font on the root) is dropped, so text inherits the site's body;
+ * - a selector with one compound also gets a twin that matches the marked section itself (`.section` padding), as
+ *   the app's keystoneLayerRootMatch.ts does for blocks; block-root twins (`[data-alloro-template-block]`) are dropped.
+ *
+ * Pure. Analog: the app's keystoneLayerRootMatch.ts (the same balanced block walk and selector rewrite).
+ */
+
+/** The marker the renderer adds to each module section's root. */
+export const MODULE_LOOK_ATTRIBUTE = 'data-alloro-module-look';
+
+/** The cascade layer a ported shell keeps the site's own stylesheet in (app: generatedShellTransform.ts). */
+export const SITE_SHELL_LAYER = 'components';
+
+/** Elements whose look is layout or type size: the site's own rule for them wins over the layer's. */
+const LAYOUT_CLASSES: ReadonlySet<string> = new Set([
+  'section', 'container', 'display', 'h1', 'h2', 'h3', 'h4', 'lead', 'body', 'small', 'eyebrow',
+]);
+
+/** A selector that only reaches a template or saved block's root. */
+const BLOCK_ROOT_ONLY = /data-alloro-(?:template|saved)-block/;
+/** The layer's container rules need a `.site-v2` ancestor; inside a marked section, the section stands in for it. */
+const TEMPLATE_ANCESTOR = /^\.site-v2(?=\s)/;
+/** At-rules whose body holds style rules to rewrite. */
+const GROUPING_AT_RULE = /^\s*@(?:media|supports|container)\b/;
+const LAYER_SCOPE_OPEN = /@scope\s*\(\s*\[data-keystone\]\s*\)\s*\{/;
+const BASE_RULE_PROPERTIES = /^\s*(?:color|font-family)\s*:/;
+const COMMENT = /\/\*[\s\S]*?\*\//g;
+const COMBINATOR: ReadonlySet<string> = new Set([' ', '>', '+', '~']);
+/** Added to a one-compound selector so it also matches the marked section; inside `:where()`, so it weighs nothing. */
+const ROOT_TEST = ':where(:scope)';
+
+/** Index just past the `}` that closes the block opened at `open`, or -1. Quotes and comments are skipped. */
+export function blockEnd(css: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < css.length; i += 1) {
+    const ch = css[i];
+    if (ch === '"' || ch === "'") {
+      const close = css.indexOf(ch, i + 1);
+      if (close === -1) return -1;
+      i = close;
+    } else if (ch === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      if (close === -1) return -1;
+      i = close + 1;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** Splits on a separator at the top level only (outside (), [] and quotes). */
+function splitTopLevel(text: string, isSeparator: (ch: string) => boolean): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth -= 1;
+    else if (depth === 0 && isSeparator(ch)) { parts.push(text.slice(start, i)); start = i + 1; }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+/** The selector's subject: its last compound, after the last top-level combinator. */
+function subjectOf(selector: string): string {
+  const compounds = splitTopLevel(selector, (ch) => COMBINATOR.has(ch))
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return compounds[compounds.length - 1] ?? '';
+}
+
+/** True when the subject's first class is a layout or type-size class (`.h2`, `.section--alt`, `.container`). */
+export function isLayoutSelector(selector: string): boolean {
+  const match = /^\.([A-Za-z0-9_-]+)/.exec(subjectOf(selector));
+  if (!match) return false;
+  const name = match[1];
+  const base = name.includes('--') ? name.slice(0, name.indexOf('--')) : name;
+  return LAYOUT_CLASSES.has(base);
+}
+
+/** The root twin of a one-compound selector (`.section` → `.section:where(:scope)`), else null. Weightless. */
+export function rootTwin(selector: string): string | null {
+  if (/^(?:html\b|:scope)/.test(selector) || splitTopLevel(selector, (ch) => COMBINATOR.has(ch)).length > 1) return null;
+  const pseudo = selector.indexOf('::');
+  const at = pseudo === -1 ? selector.length : pseudo;
+  return `${selector.slice(0, at)}${ROOT_TEST}${selector.slice(at)}`;
+}
+
+/** One selector list, rewritten for a marked module section; "" when nothing in it can match there. */
+export function rewriteSelectorList(list: string): string {
+  const selectors = splitTopLevel(list, (ch) => ch === ',')
+    .map((selector) => selector.trim().replace(/\s+/g, ' '))
+    .filter((selector) => selector && !BLOCK_ROOT_ONLY.test(selector))
+    .map((selector) => selector.replace(TEMPLATE_ANCESTOR, ':scope'));
+  const twins = selectors.map(rootTwin).filter((twin): twin is string => twin !== null);
+  return [...selectors, ...twins]
+    .map((selector) => (isLayoutSelector(selector) ? `:where(${selector})` : selector))
+    .join(',');
+}
+
+/** Template palette colours and fonts, and what each becomes when the site's tokens don't name it. */
+const NEUTRAL_TOKENS: ReadonlyArray<[string, string]> = [
+  // `initial` makes the property that reads it fall back as if unset: text and fonts inherit, backgrounds clear.
+  ['--color-paper', 'initial'],
+  ['--color-ink', 'initial'],
+  ['--color-muted', 'color-mix(in srgb,currentColor 72%,transparent)'],
+  ['--color-line', 'color-mix(in srgb,currentColor 18%,transparent)'],
+  ['--color-surface-2', 'color-mix(in srgb,currentColor 6%,transparent)'],
+  ['--color-accent', 'var(--color-primary)'],
+  ['--color-on-accent', 'var(--color-on-primary)'],
+  ['--font-heading', 'initial'],
+  ['--font-body', 'initial'],
+];
+
+/** Declarations that replace every template palette colour and font the site's own tokens don't set. */
+export function neutralTokenCss(siteTokens: Record<string, string>): string {
+  return NEUTRAL_TOKENS.filter(([name]) => !siteTokens[name]).map(([name, value]) => `${name}:${value};`).join('');
+}
+
+/** The layer's base rule (`:scope{color:…;font-family:…}`): text inherits the site's own body instead. */
+function isBaseRule(selector: string, body: string): boolean {
+  if (selector.trim() !== ':scope') return false;
+  const declarations = body.split(';').map((part) => part.trim()).filter(Boolean);
+  return declarations.length > 0 && declarations.every((declaration) => BASE_RULE_PROPERTIES.test(declaration));
+}
+
+/** Rewrites every style rule in a block of rules, at any depth inside @media / @supports / @container. */
+export function rewriteRules(css: string): string {
+  let out = '';
+  let cursor = 0;
+  while (cursor < css.length) {
+    const open = css.indexOf('{', cursor);
+    if (open === -1) { out += css.slice(cursor); break; }
+    const end = blockEnd(css, open);
+    if (end === -1) throw new Error('MODULE_LOOK_UNBALANCED_CSS');
+    const prelude = css.slice(cursor, open);
+    const body = css.slice(open + 1, end - 1);
+    if (GROUPING_AT_RULE.test(prelude)) {
+      out += `${prelude.trim()}{${rewriteRules(body)}}`;
+    } else if (/^\s*@/.test(prelude)) {
+      out += css.slice(cursor, end).trim();
+    } else if (!isBaseRule(prelude, body)) {
+      const selectors = rewriteSelectorList(prelude);
+      if (selectors) out += `${selectors}{${body}}`;
+    }
+    cursor = end;
+  }
+  return out;
+}
+
+/** The body of the layer's `@scope ([data-keystone]) { … }`, or null when the layer has no such block. */
+export function layerScopeBody(layerCss: string): string | null {
+  const match = LAYER_SCOPE_OPEN.exec(layerCss);
+  if (!match) return null;
+  const open = match.index + match[0].length - 1;
+  const end = blockEnd(layerCss, open);
+  if (end === -1) throw new Error('MODULE_LOOK_UNBALANCED_CSS');
+  return layerCss.slice(open + 1, end - 1);
+}
+
+export interface ModuleCssOptions {
+  /** The site's stylesheet sits in the shell's cascade layer: compete inside it. */
+  isLayeredSite: boolean;
+  /** Extra declarations for the marked section, e.g. a readable `--color-on-primary`. */
+  rootDeclarations?: string;
+}
+
+/** The module stylesheet's CSS, or null when the layer carries no scoped rules. Throws on unbalanced CSS. */
+export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): string | null {
+  const body = layerScopeBody(layerCss);
+  if (body === null) return null;
+  const root = options.rootDeclarations ? `:scope{${options.rootDeclarations}}` : '';
+  const scoped = `@scope ([${MODULE_LOOK_ATTRIBUTE}]){${rewriteRules(body.replace(COMMENT, ''))}${root}}`;
+  return options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${scoped}}` : scoped;
+}

@@ -32,6 +32,7 @@ import { readMemberToken, buildSignInRedirect } from '../middleware/memberSessio
 import { ensureLessonHook, isCoursesEnabled, withLessonHook } from '../services/lesson-hook.service';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
+import { withModuleLook } from '../utils/module-look';
 import { renderPostBlockHtml } from '../utils/shortcodes';
 import { processTailwindCSS } from '../utils/tailwind';
 import { localizeVersionedImports } from '../utils/versionedImports';
@@ -736,7 +737,9 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // The member home and courses pages carry courses hooks: give them the default course style.
   const withCourses = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
   // The sign-in and application pages carry the members section: give them the default members style.
-  const html = project.members_enabled === true ? withMembersDefaultStyle(withCourses) : withCourses;
+  const withMembers = project.members_enabled === true ? withMembersDefaultStyle(withCourses) : withCourses;
+  // On a Keystone site, the sections a feature switch publishes take the site's look (utils/module-look.ts).
+  const html = withModuleLook(withMembers);
   if (readiness) {
     if (readiness !== await generationPublishedReadinessMarker(project, page)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');

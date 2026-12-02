@@ -1,0 +1,114 @@
+/**
+ * Module pages take the site's look on a Keystone site (getAlloro/alloro plans/12022026-module-look, T1).
+ *
+ * The pages a feature switch creates (Store, Bookings, Events, Donations, Campaigns, Review, Members, Courses) are
+ * published as one managed section each. On a site that carries the Keystone layer, this marks every such section
+ * `data-alloro-module-look` and adds one derived stylesheet right after the layer (module-look-css.ts), so the section
+ * takes the site's colours, fonts and controls while the site's own layout keeps winning.
+ *
+ * ⛔ A MARK, NOT A WRAPPER. Sites' own look patches reach module sections through siblings and children
+ * (`.book-detail ~ [data-section-kind="store-product"]` on a live site, 2026-12-02); a wrapping element broke them.
+ * Only the opening tag changes.
+ *
+ * ⛔ SERVE TIME ONLY. No page, header or snippet row is written; the editor never sees this. A page without the
+ * Keystone layer (a v2 template site, a legacy site) and a page with no module section come back unchanged, byte for
+ * byte. A page that already carries the derived style is returned as it is, so the transform can run twice.
+ *
+ * ⛔ A LAYER IT CAN'T READ LEAVES THE PAGE ALONE. Unbalanced CSS is logged once per layer and the page is served as
+ * it was: never a page with marks and no stylesheet.
+ *
+ * Pure apart from a small memo of derived CSS per layer hash. Analog: utils/members-default-style.ts.
+ */
+
+import { deriveModuleCss, MODULE_LOOK_ATTRIBUTE, neutralTokenCss } from './module-look-css';
+import { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations } from './readable-on-primary';
+
+/**
+ * The `data-section-kind` of every section a module publisher writes (getAlloro/alloro
+ * src/website-templates/v2/shared: storeSection, productPage, bookingSection, eventSection, donationSection,
+ * donationListSection, contract/sectionKinds for campaigns; review-requests/reviewPageMarkup).
+ */
+export const MODULE_SECTION_KINDS: ReadonlySet<string> = new Set([
+  'store', 'store-product', 'store-thank-you',
+  'booking',
+  'events', 'event', 'event-thanks',
+  'donation', 'donation-list', 'donation-thank-you',
+  'campaign', 'campaign-list', 'campaign-thank-you', 'campaign-meter',
+  'review',
+]);
+
+/** Root classes of the Members and Courses sections (app: service.members-pages.ts, service.courses-pages.ts). */
+export const MODULE_ROOT_CLASSES: ReadonlySet<string> = new Set(['alloro-members', 'alloro-courses']);
+
+const LAYER_STYLE = /<style\b[^>]*\bdata-keystone-layer=["'][^"']*["'][^>]*>([\s\S]*?)<\/style>/i;
+const CONTENT_HASH = /\bdata-content-hash=["']([^"']+)["']/i;
+/** A ported shell: the site's stylesheet sits in a cascade layer (app: config/siteShell.ts styleMarkerAttr). */
+const SITE_SHELL_STYLE = /<style\b[^>]*\bdata-alloro-site-shell\b/i;
+const SECTION_OPEN = /<section\b[^>]*>/gi;
+const SECTION_KIND = /\bdata-section-kind=["']([a-z0-9-]+)["']/i;
+const CLASS_LIST = /\bclass=["']([^"']*)["']/i;
+
+/** Derived CSS per layer hash and shell kind. Small: one entry per site's layer version. */
+const derivedCache = new Map<string, string | null>();
+const DERIVED_CACHE_LIMIT = 500;
+const warnedLayers = new Set<string>();
+
+/** True for the opening tag of a section a module publisher wrote. */
+export function isModuleSectionTag(tag: string): boolean {
+  const kind = SECTION_KIND.exec(tag);
+  if (kind) return MODULE_SECTION_KINDS.has(kind[1].toLowerCase());
+  const classes = CLASS_LIST.exec(tag);
+  return !!classes && classes[1].split(/\s+/).some((name) => MODULE_ROOT_CLASSES.has(name));
+}
+
+/** The page with every module section's opening tag marked, or null when there is none. */
+export function markModuleSections(html: string): string | null {
+  let marked = 0;
+  const out = html.replace(SECTION_OPEN, (tag) => {
+    if (!isModuleSectionTag(tag) || tag.includes(MODULE_LOOK_ATTRIBUTE)) return tag;
+    marked += 1;
+    return `<section ${MODULE_LOOK_ATTRIBUTE}${tag.slice('<section'.length)}`;
+  });
+  return marked === 0 ? null : out;
+}
+
+/** The derived CSS for one layer, memoized by its content hash (the CSS text when it has none). */
+function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean): string | null {
+  const key = `${isLayeredSite ? 'L' : 'U'}:${CONTENT_HASH.exec(layerTag)?.[1] ?? layerCss}`;
+  if (derivedCache.has(key)) return derivedCache.get(key) ?? null;
+  const onPrimary = readableOnPrimary(siteColorsFromLayer(layerCss));
+  const css = deriveModuleCss(layerCss, {
+    isLayeredSite,
+    rootDeclarations: neutralTokenCss(siteTokenDeclarations(layerCss)) + (onPrimary ? `--color-on-primary:${onPrimary};` : ''),
+  });
+  if (derivedCache.size >= DERIVED_CACHE_LIMIT) derivedCache.clear();
+  derivedCache.set(key, css);
+  return css;
+}
+
+function warnOnce(key: string, error: unknown): void {
+  if (warnedLayers.has(key)) return;
+  warnedLayers.add(key);
+  console.warn('[module-look] Left a page unchanged; its Keystone layer could not be read:', error);
+}
+
+/**
+ * The page with its module sections marked and the module stylesheet added after the Keystone layer. Any other
+ * page, and any page this can't read, comes back unchanged.
+ */
+export function withModuleLook(html: string): string {
+  const layer = LAYER_STYLE.exec(html);
+  if (!layer || html.includes(`<style ${MODULE_LOOK_ATTRIBUTE}`)) return html;
+  const layerTag = layer[0].slice(0, layer[0].indexOf('>') + 1);
+  try {
+    const marked = markModuleSections(html);
+    if (marked === null) return html;
+    const css = moduleCssFor(layer[1], layerTag, SITE_SHELL_STYLE.test(html));
+    if (!css) return html;
+    const at = marked.indexOf(layer[0]) + layer[0].length;
+    return `${marked.slice(0, at)}<style ${MODULE_LOOK_ATTRIBUTE}>${css}</style>${marked.slice(at)}`;
+  } catch (error) {
+    warnOnce(layerTag, error);
+    return html;
+  }
+}

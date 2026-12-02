@@ -15,6 +15,10 @@
  * ⛔ NO COLOURS OR FONTS OF ITS OWN. Text, inputs and buttons inherit the site's; borders and the
  * button outline are drawn from the current text colour, so the same rules read on a light or a dark
  * site. An error message is marked by weight only; a site colours `.is-error` itself.
+ * The one exception is the site's OWN primary: on a Keystone site the section carries the module-look
+ * mark (utils/module-look.ts), which sets `--color-primary` and a readable `--color-on-primary`, and
+ * the button fills with them (getAlloro/alloro plans/12022026-module-look, T3). With no such variable
+ * the fallbacks give exactly the outline button as before.
  * ⛔ THE FORMS ARE HIDDEN WITH THE `hidden` ATTRIBUTE. A `display` rule on a form would show a hidden
  * step, so every form rule is written for `:not([hidden])`.
  */
@@ -47,8 +51,9 @@ const RULES = [
   `.alloro-members-label{font-weight:600;font-size:.95rem}`,
   `input.alloro-members-input{box-sizing:border-box;width:100%;min-height:2.875rem;padding:.65rem .85rem;font:inherit;color:inherit;background:transparent;border:1px solid ${FALLBACK_LINE};border-color:${LINE};border-radius:8px}`,
   `.alloro-members-input:focus-visible{outline:2px solid currentColor;outline-offset:2px}`,
-  `button.alloro-members-button{justify-self:start;min-height:2.875rem;padding:.65rem 1.4rem;font:inherit;font-weight:600;color:inherit;background:transparent;border:1.5px solid currentColor;border-radius:8px;cursor:pointer}`,
-  `.alloro-members-button:hover{background:${TINT}}`,
+  `button.alloro-members-button{justify-self:start;min-height:2.875rem;padding:.65rem 1.4rem;font:inherit;font-weight:600;color:var(--color-on-primary,inherit);background:var(--color-primary,transparent);border:1.5px solid var(--color-primary,currentColor);border-radius:8px;cursor:pointer}`,
+  // A tint laid over the fill, so hover reads on the outline button and on a filled one alike.
+  `.alloro-members-button:hover{background-image:linear-gradient(${TINT},${TINT})}`,
   `.alloro-members-button:disabled{opacity:.6;cursor:default}`,
   `.alloro-members-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:.5rem 1.25rem}`,
   `button.alloro-members-link{padding:0;font:inherit;font-size:.92rem;color:inherit;background:none;border:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer}`,
