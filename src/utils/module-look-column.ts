@@ -33,8 +33,8 @@ const LAYER_BLOCK = /^\s*@layer\b/;
 /** Box properties a column sets. `width` only as a narrowed width; `margin`/`padding` shorthands are split below. */
 const COLUMN_PROPERTY = /^(?:max-width|margin-inline|margin-left|margin-right|padding-inline|padding-left|padding-right|box-sizing)$/;
 const NARROWED_WIDTH = /^(?:min|calc|clamp)\(/;
-/** A site that pads its own sections at the sides. */
-const SECTION_SIDE_PADDING = /(?:^|[}\s,])(?:section|\.section)\s*\{[^{}]*padding(?:-inline|-left|-right)?\s*:/;
+/** A site that pads its own sections at the sides, also first in a block (`@layer components{section{…}}`). */
+const SECTION_SIDE_PADDING = /(?:^|[{}\s,;])(?:section|\.section)\s*\{[^{}]*padding(?:-inline|-left|-right)?\s*:/;
 
 /** The classes on the header and its first wrappers, in document order. */
 export function headerClasses(html: string): string[] {

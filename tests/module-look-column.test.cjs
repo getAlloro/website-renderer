@@ -38,6 +38,7 @@ test('a ported shell that keeps its CSS in @layer components still gives its col
   assert.equal(columnRulesFor(layered, 'wrap', T), columnRulesFor(SHELL_CSS, 'wrap', T));
   assert.equal(columnRulesFor('@import url(x.css);.wrap{max-width:900px}', 'wrap', T), `${T}{max-width:900px}`, 'a statement before is not a prelude');
   assert.ok(siteColumnCss(PAGE, layered, T, false).startsWith(`${T}{max-width:1120px`));
+  assert.equal(siteColumnCss(PAGE, `@layer components{section{padding:0 28px}${SHELL_CSS}}`, T, false), '', 'section padding first in a layer still counts');
 });
 
 test('the site column sits outside the components layer, so compiled Tailwind utilities cannot outweigh it', () => {
