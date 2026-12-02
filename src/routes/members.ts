@@ -23,6 +23,10 @@
  * routes check the shape of the address, forward the session cookie's token, and pass the
  * answer through.
  *
+ * Member home (getAlloro/alloro plans/12022026-members-community, T7), private and no-store:
+ *   GET    /_members/home                    what this member sees on /member-home
+ * The app answers 404 while the site's Community switch is off and 401 without a live session.
+ *
  * Never log an email, a code, a token or a cookie from this file.
  */
 
@@ -98,7 +102,8 @@ interface UpstreamCall {
   method: 'GET' | 'POST';
   path:
     | '/code' | '/verify' | '/session' | '/signout' | '/files/open'
-    | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo';
+    | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'
+    | '/home';
   host: string;
   visitorIp: string | null;
   token?: string | null;
@@ -348,7 +353,7 @@ membersRouter.get(`${FILES_PATH}:id`, async (req: Request, res: Response) => {
 const COURSE_SLUG_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COURSE_SLUG_MAX_LENGTH = 120;
 
-type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'>;
+type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo' | '/home'>;
 
 function notFound(res: Response): void {
   fail(res, 404, 'NOT_FOUND', 'Not found.');
@@ -381,6 +386,13 @@ function postId(raw: string): string | null {
   const id = raw.toLowerCase();
   return FILE_ID_SHAPE.test(id) ? id : null;
 }
+
+// The member home's content. Forwarded like a course read: the session cookie's token goes to the
+// app, which answers only what this member may see. Private and never cached, signed in or not.
+membersRouter.get('/_members/home', async (req: Request, res: Response) => {
+  res.set('X-Robots-Tag', 'noindex, nofollow');
+  await forwardCourseCall(req, res, '/home');
+});
 
 membersRouter.get('/_members/courses', async (req: Request, res: Response) => {
   await forwardCourseCall(req, res, '/courses/list');
