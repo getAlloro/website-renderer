@@ -27,6 +27,21 @@
  *   GET    /_members/home                    what this member sees on /member-home
  * The app answers 404 while the site's Community switch is off and 401 without a live session.
  *
+ * Boards, topics and replies (getAlloro/alloro plans/12032026-members-community-boards, T7), private, no-store
+ * and kept out of search:
+ *   GET    /_members/community                       the boards this member may open
+ *   GET    /_members/community/boards/:boardId       one board's topics (?page=)
+ *   GET    /_members/community/topics/:topicId       one topic's posts (?page=)
+ *   POST   /_members/community/profile               the name she posts under
+ *   POST   /_members/community/boards/:boardId/topics    start a topic
+ *   POST   /_members/community/topics/:topicId/replies   reply
+ *   POST   /_members/community/posts/:postId         change her own post     DELETE  the same address: delete it
+ * The app decides everything (the Boards switch, the session, her groups, which website owns the board, the
+ * edit window, every limit). These routes check the shape of the address and of each field, forward the
+ * session cookie's token and ONLY the named text fields, and pass the answer through. Who is asking is never
+ * read from the request. The three routes that carry a post take a JSON body up to 24 KiB; every other
+ * route keeps 8 KiB.
+ *
  * Never log an email, a code, a token or a cookie from this file.
  */
 
@@ -49,6 +64,9 @@ import {
 const APP_PATH = '/api/site-members-public';
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const BODY_LIMIT = '8kb';
+// A member's post is up to 4,000 characters, which does not fit in 8 KiB once encoded.
+// Must match SITE_COMMUNITY_WRITE_BODY_LIMIT in the app's config/siteCommunity.ts.
+const COMMUNITY_WRITE_BODY_LIMIT = '24kb';
 
 // Must match the header and env names in the app's config/siteMembers.ts.
 const SECRET_ENV = 'SITE_MEMBERS_RENDERER_SECRET';
@@ -103,7 +121,9 @@ interface UpstreamCall {
   path:
     | '/code' | '/verify' | '/session' | '/signout' | '/files/open'
     | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'
-    | '/home';
+    | '/home'
+    | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
+    | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete';
   host: string;
   visitorIp: string | null;
   token?: string | null;
@@ -114,7 +134,7 @@ interface UpstreamCall {
  * One call to the app. Null means "not available": no secret configured, a network
  * failure, a timeout, or an answer that is not the agreed envelope.
  */
-async function callApp(call: UpstreamCall): Promise<{ status: number; envelope: Envelope } | null> {
+async function callApp(call: UpstreamCall): Promise<{ status: number; envelope: Envelope; retryAfter: string | null } | null> {
   const secret = process.env[SECRET_ENV];
   if (!secret) return null;
 
@@ -142,7 +162,7 @@ async function callApp(call: UpstreamCall): Promise<{ status: number; envelope: 
       console.warn(`[members] ${call.path} answered ${upstream.status} without the expected envelope`);
       return null;
     }
-    return { status: upstream.status, envelope };
+    return { status: upstream.status, envelope, retryAfter: upstream.headers.get('retry-after') };
   } catch (err) {
     // The error name only (AbortError, TypeError, SyntaxError): a message could carry request detail.
     console.warn(`[members] ${call.path} failed: ${err instanceof Error ? err.name : 'unknown error'}`);
@@ -157,13 +177,46 @@ function noStore(_req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-// The one DELETE route (undo a lesson's done mark), as the router sees it under /_members.
+// Everything under /_members/community, as the router sees it under /_members.
+const COMMUNITY_SUBPATH = /^\/community(?:\/|$)/i;
+
+/**
+ * Every answer about the community is private to one member, never cached and never indexed: the
+ * app's answer, a refusal made here, and a refusal by the checks that run before a route is reached
+ * (another site's write, a body that is too large). Set first, so no later step can answer without it.
+ */
+function communityPrivate(req: Request, res: Response, next: NextFunction): void {
+  if (COMMUNITY_SUBPATH.test(req.path)) {
+    res.set('Cache-Control', 'private, no-store').set('X-Robots-Tag', 'noindex, nofollow').vary('Cookie');
+  }
+  next();
+}
+
+// The DELETE routes (undo a lesson's done mark; delete her own post), as the router sees them under /_members.
 // Matched case-blind with an optional trailing slash, as Express matches the route itself.
 const LESSON_DONE_SUBPATH = /^\/lessons\/[^/]+\/done\/?$/i;
+const COMMUNITY_POST_SUBPATH = /^\/community\/posts\/[^/]+\/?$/i;
 
-/** True for a write this router serves: every POST, and the lesson-done DELETE. */
+/** True for a write this router serves: every POST, the lesson-done DELETE and the post DELETE. */
 function isWrite(req: Request): boolean {
-  return req.method === 'POST' || (req.method === 'DELETE' && LESSON_DONE_SUBPATH.test(req.path));
+  if (req.method === 'POST') return true;
+  return req.method === 'DELETE' && (LESSON_DONE_SUBPATH.test(req.path) || COMMUNITY_POST_SUBPATH.test(req.path));
+}
+
+// The three POST routes that carry a member's post. Only these get the larger body cap.
+const COMMUNITY_LARGE_BODY_SUBPATHS = [
+  /^\/community\/boards\/[^/]+\/topics\/?$/i,
+  /^\/community\/topics\/[^/]+\/replies\/?$/i,
+  COMMUNITY_POST_SUBPATH,
+];
+
+const smallJsonBody = express.json({ limit: BODY_LIMIT, type: 'application/json' });
+const communityWriteJsonBody = express.json({ limit: COMMUNITY_WRITE_BODY_LIMIT, type: 'application/json' });
+
+/** 8 KiB for every route; 24 KiB only for a POST that carries a post. Runs after the same-site check. */
+function parseJsonBody(req: Request, res: Response, next: NextFunction): void {
+  const isLarge = req.method === 'POST' && COMMUNITY_LARGE_BODY_SUBPATHS.some((shape) => shape.test(req.path));
+  (isLarge ? communityWriteJsonBody : smallJsonBody)(req, res, next);
 }
 
 /**
@@ -194,7 +247,7 @@ function context(req: Request, res: Response): { host: string; visitorIp: string
 
 export const membersRouter = Router();
 
-membersRouter.use('/_members', noStore, requireSameSiteJsonPost, express.json({ limit: BODY_LIMIT, type: 'application/json' }));
+membersRouter.use('/_members', noStore, communityPrivate, requireSameSiteJsonPost, parseJsonBody);
 
 membersRouter.post('/_members/code', async (req: Request, res: Response) => {
   const ctx = context(req, res);
@@ -432,6 +485,142 @@ membersRouter.delete('/_members/lessons/:postId/done', async (req: Request, res:
     return;
   }
   await forwardCourseCall(req, res, '/lessons/undo', { postId: id });
+});
+
+// ---------------------------------------------------------------------------
+// Boards, topics and replies
+// ---------------------------------------------------------------------------
+
+type CommunityCall = Extract<UpstreamCall['path'], `/community/${string}`>;
+
+// Raw caps before the app cleans and measures the text. Must match RAW_TEXT_CAP in the app's
+// validation/siteMembersPublic.schemas.ts (twice the 4,000-character post limit).
+const COMMUNITY_RAW_TEXT_MAX_LENGTH = 8000;
+const COMMUNITY_PAGE_SHAPE = /^[1-9][0-9]{0,4}$/;
+const COMMUNITY_AGREE_VALUE = 'yes';
+
+/**
+ * Ask the app about the community for whoever the session cookie belongs to, and pass its answer
+ * through with its status and, when it says so, how long to wait. Private, never cached, never indexed,
+ * signed in or not (`communityPrivate`). The app is asked every time, so a site with boards off answers
+ * 404 here as the app does.
+ */
+async function forwardCommunityCall(req: Request, res: Response, path: CommunityCall, body: Record<string, string> = {}): Promise<void> {
+  const ctx = context(req, res);
+  if (!ctx) return;
+  const result = await callApp({ method: 'POST', path, ...ctx, token: readMemberToken(req.headers.cookie), body });
+  if (!result) {
+    unavailable(res);
+    return;
+  }
+  if (result.retryAfter && /^[0-9]{1,6}$/.test(result.retryAfter)) res.set('Retry-After', result.retryAfter);
+  res.status(result.status).json(result.envelope);
+}
+
+/** A refusal before the app is asked. `communityPrivate` already set the same headers as an answer from it. */
+function communityRefusal(res: Response, status: 400 | 404): void {
+  if (status === 404) notFound(res);
+  else fail(res, 400, 'INVALID_REQUEST', 'This request is not valid.');
+}
+
+/** `?page=` as the app expects it: digits only, or absent. Anything else is treated as absent. */
+function pageOf(req: Request): Record<string, string> {
+  const raw = req.query.page;
+  return typeof raw === 'string' && COMMUNITY_PAGE_SHAPE.test(raw) ? { page: raw } : {};
+}
+
+/** A text field a member typed: a non-empty string under the raw cap, or null. */
+function communityText(value: unknown): string | null {
+  return boundedString(value, COMMUNITY_RAW_TEXT_MAX_LENGTH);
+}
+
+membersRouter.get('/_members/community', async (req: Request, res: Response) => {
+  await forwardCommunityCall(req, res, '/community/boards');
+});
+
+membersRouter.get('/_members/community/boards/:boardId', async (req: Request, res: Response) => {
+  const boardId = postId(String(req.params.boardId));
+  if (!boardId) {
+    communityRefusal(res, 404);
+    return;
+  }
+  await forwardCommunityCall(req, res, '/community/board', { boardId, ...pageOf(req) });
+});
+
+membersRouter.get('/_members/community/topics/:topicId', async (req: Request, res: Response) => {
+  const topicId = postId(String(req.params.topicId));
+  if (!topicId) {
+    communityRefusal(res, 404);
+    return;
+  }
+  await forwardCommunityCall(req, res, '/community/topic', { topicId, ...pageOf(req) });
+});
+
+membersRouter.post('/_members/community/profile', async (req: Request, res: Response) => {
+  const displayName = communityText(req.body?.displayName);
+  if (!displayName) {
+    communityRefusal(res, 400);
+    return;
+  }
+  const body: Record<string, string> = { displayName };
+  if (req.body?.agree === COMMUNITY_AGREE_VALUE) body.agree = COMMUNITY_AGREE_VALUE;
+  await forwardCommunityCall(req, res, '/community/profile', body);
+});
+
+membersRouter.post('/_members/community/boards/:boardId/topics', async (req: Request, res: Response) => {
+  const boardId = postId(String(req.params.boardId));
+  if (!boardId) {
+    communityRefusal(res, 404);
+    return;
+  }
+  const title = communityText(req.body?.title);
+  const text = communityText(req.body?.body);
+  if (!title || !text) {
+    communityRefusal(res, 400);
+    return;
+  }
+  await forwardCommunityCall(req, res, '/community/topics/create', { boardId, title, body: text });
+});
+
+membersRouter.post('/_members/community/topics/:topicId/replies', async (req: Request, res: Response) => {
+  const topicId = postId(String(req.params.topicId));
+  if (!topicId) {
+    communityRefusal(res, 404);
+    return;
+  }
+  const text = communityText(req.body?.body);
+  if (!text) {
+    communityRefusal(res, 400);
+    return;
+  }
+  await forwardCommunityCall(req, res, '/community/replies/create', { topicId, body: text });
+});
+
+membersRouter.post('/_members/community/posts/:postId', async (req: Request, res: Response) => {
+  const id = postId(String(req.params.postId));
+  if (!id) {
+    communityRefusal(res, 404);
+    return;
+  }
+  const text = communityText(req.body?.body);
+  if (!text) {
+    communityRefusal(res, 400);
+    return;
+  }
+  const body: Record<string, string> = { postId: id, body: text };
+  // The title counts only when the post opens its topic; the app ignores it otherwise.
+  const title = communityText(req.body?.title);
+  if (title) body.title = title;
+  await forwardCommunityCall(req, res, '/community/posts/edit', body);
+});
+
+membersRouter.delete('/_members/community/posts/:postId', async (req: Request, res: Response) => {
+  const id = postId(String(req.params.postId));
+  if (!id) {
+    communityRefusal(res, 404);
+    return;
+  }
+  await forwardCommunityCall(req, res, '/community/posts/delete', { postId: id });
 });
 
 // Anything else under /_members is not a page: never let it fall through to the site route.

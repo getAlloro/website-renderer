@@ -16,6 +16,14 @@
  * ⛔ THE PAGE'S OWN HOOK DECIDES. Nothing here reads a switch, so this renderer never asks the
  * database for a column the app may not have added yet.
  *
+ * The Community page (/member-community, getAlloro/alloro plans/12032026-members-community-boards, T7)
+ * carries the same hook attribute, so it gets the same block: the boards list, a board's topics, a
+ * topic's posts and the forms a member writes in. Those rules follow three more rules of their own:
+ *
+ * ⛔ NOTHING A MEMBER PRESSES IS SMALLER THAN 44px (2.75rem), and every one of them shows focus.
+ * ⛔ BODY TEXT IS NEVER UNDER 16px. The boards wrapper sets `max(1rem,16px)` and its text inherits it.
+ * ⛔ NOTHING MOVES. No transition and no animation.
+ *
  * Analog: utils/courses-default-style.ts.
  */
 
@@ -38,6 +46,68 @@ const LINE = 'color-mix(in srgb,currentColor 16%,transparent)';
 const FALLBACK_LINE = 'rgba(127,127,127,.3)';
 const TINT = 'color-mix(in srgb,currentColor 5%,transparent)';
 const BOX = `border:1px solid ${FALLBACK_LINE};border-color:${LINE};border-radius:10px`;
+// A field's edge must be seen against the page (3:1), so it is drawn stronger than a card's.
+const FIELD_LINE = 'color-mix(in srgb,currentColor 60%,transparent)';
+const FALLBACK_FIELD_LINE = 'rgba(127,127,127,.85)';
+const BUTTON_TINT = 'color-mix(in srgb,currentColor 9%,transparent)';
+const TOUCH = 'min-height:2.75rem';
+const UNDERLINED = 'text-decoration:underline;text-underline-offset:3px';
+const BOARDS = '.alloro-community-boards';
+const FOCUS = 'outline:2px solid currentColor;outline-offset:2px';
+
+/**
+ * The Community page: boards, topics, posts and the forms (plans/12032026-members-community-boards, T7).
+ * Kept after the member home's rules, and every selector here is new, so no rule above changes.
+ */
+const BOARD_RULES = [
+  `${BOARDS}{font-size:max(1rem,16px);line-height:1.5}`,
+  `ol.alloro-community-list{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}`,
+  `h3.alloro-community-heading{margin:0;font-size:1.15em;line-height:1.3}`,
+  // The board's name and its one primary action share a line, and wrap on a narrow screen.
+  `.alloro-community-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem;margin:.25rem 0 1rem}`,
+  `.alloro-community-bar h2{margin:0}`,
+  `.alloro-community-you{display:flex;flex-wrap:wrap;align-items:center;gap:0 1rem}`,
+  `.alloro-community-you form{flex-basis:100%;margin-bottom:1rem}`,
+  `.alloro-community-hint{margin:.5rem 0}`,
+  `.alloro-community-row,.alloro-community-topic{padding:.25rem 1.25rem .8rem;${BOX}}`,
+  `h3.alloro-community-row-title{margin:0;font-size:1.1em;line-height:1.3}`,
+  `a.alloro-community-row-link,a.alloro-community-back{display:inline-flex;align-items:center;${TOUCH};font-weight:600;overflow-wrap:anywhere}`,
+  `.alloro-community-meta{margin:0;overflow-wrap:anywhere}`,
+  `.alloro-community-topic .alloro-community-date{margin:0}`,
+  `.alloro-community-posts{margin:1rem 0}`,
+  `.alloro-community-post{padding:1rem 1.25rem;${BOX}}`,
+  // Focus is moved here after a reply, an edit or a delete, so the place she landed is shown.
+  `.alloro-community-post:focus{${FOCUS}}`,
+  `.alloro-community-post-head{margin:0 0 .5rem;overflow-wrap:anywhere}`,
+  `.alloro-community-author{font-weight:600}`,
+  `.alloro-community-post-body p{margin:0 0 .6rem;overflow-wrap:anywhere}`,
+  `.alloro-community-post-body p:last-child{margin-bottom:0}`,
+  `.alloro-community-post-body a{${UNDERLINED}}`,
+  `.alloro-community-gone{margin:0;font-style:italic}`,
+  `.alloro-community-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.25rem;margin-top:.75rem}`,
+  `.alloro-community-primary{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;${TOUCH};padding:.5rem 1.1rem;font:inherit;font-weight:600;color:inherit;text-decoration:none;background:${BUTTON_TINT};border:1.5px solid currentColor;border-radius:8px;cursor:pointer}`,
+  `.alloro-community-primary:disabled{opacity:.6;cursor:default}`,
+  `button.alloro-community-quiet{${TOUCH};padding:0;font:inherit;font-weight:600;color:inherit;background:none;border:0;${UNDERLINED};cursor:pointer}`,
+  `.alloro-community-compose{margin-top:1.5rem}`,
+  `.alloro-community-post .alloro-community-compose{margin-top:0}`,
+  `.alloro-community-form{display:grid;gap:1rem;margin:0}`,
+  `.alloro-community-field{display:grid;gap:.35rem}`,
+  // A site's own `label` rule is often smaller; a field's name stays at the page's text size.
+  `.alloro-community-label{margin:0;font-size:1em;font-weight:600}`,
+  `.alloro-community-input{box-sizing:border-box;width:100%;min-height:2.875rem;padding:.6rem .75rem;font:inherit;color:inherit;background:transparent;border:1px solid ${FALLBACK_FIELD_LINE};border-color:${FIELD_LINE};border-radius:8px}`,
+  `textarea.alloro-community-input{min-height:9rem;resize:vertical}`,
+  `.alloro-community-count{margin:0}`,
+  // An error is marked by a bar and weight, never by colour alone; the site may add its own colour.
+  `.alloro-community-error{margin:0;padding-left:.6rem;font-weight:600;border-left:3px solid currentColor}`,
+  `.alloro-community-count:empty,.alloro-community-error:empty{display:none}`,
+  `.alloro-community-rules,.alloro-community-confirm{padding:.75rem 1rem;background:${TINT};${BOX}}`,
+  `.alloro-community-rules p,.alloro-community-confirm p{margin:0;overflow-wrap:anywhere}`,
+  `.alloro-community-confirm{margin-top:.75rem}`,
+  `label.alloro-community-check{display:flex;align-items:center;gap:.6rem;${TOUCH};font-size:1em;cursor:pointer}`,
+  `.alloro-community-check input{flex:none;width:1.25rem;height:1.25rem;margin:0}`,
+  `.alloro-community-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem;margin:1rem 0}`,
+  `${BOARDS} a:focus-visible,${BOARDS} button:focus-visible,${BOARDS} input:focus-visible,${BOARDS} textarea:focus-visible{${FOCUS}}`,
+];
 
 const RULES = [
   // The same width, side padding and box model as `.alloro-courses`, so the two blocks line up on one page.
@@ -67,7 +137,7 @@ const RULES = [
 ];
 
 export function getCommunityDefaultStyle(): string {
-  return `<style ${COMMUNITY_DEFAULT_STYLE_ATTRIBUTE}>${RULES.join('')}</style>`;
+  return `<style ${COMMUNITY_DEFAULT_STYLE_ATTRIBUTE}>${RULES.join('')}${BOARD_RULES.join('')}</style>`;
 }
 
 /**
