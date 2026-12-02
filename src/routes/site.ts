@@ -30,6 +30,7 @@ import { resolveRedirect as resolveRedirectForProject } from '../services/redire
 import { resolveMemberGate, resolvePostGate, forceNoindex } from '../services/member-access.service';
 import { readMemberToken, buildSignInRedirect } from '../middleware/memberSession';
 import { ensureLessonHook, isCoursesEnabled, withLessonHook } from '../services/lesson-hook.service';
+import { withCommunityDefaultStyle } from '../utils/community-default-style';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
 import { renderPostBlockHtml } from '../utils/shortcodes';
@@ -736,7 +737,9 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // The member home and courses pages carry courses hooks: give them the default course style.
   const withCourses = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
   // The sign-in and application pages carry the members section: give them the default members style.
-  const html = project.members_enabled === true ? withMembersDefaultStyle(withCourses) : withCourses;
+  // The member home carries the community hook while the site's Community switch is on: give it the
+  // default community style. The page's own hook decides, so no switch column is read here.
+  const html = project.members_enabled === true ? withCommunityDefaultStyle(withMembersDefaultStyle(withCourses)) : withCourses;
   if (readiness) {
     if (readiness !== await generationPublishedReadinessMarker(project, page)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
