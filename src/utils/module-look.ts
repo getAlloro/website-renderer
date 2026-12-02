@@ -10,6 +10,15 @@
  * (`.book-detail ~ [data-section-kind="store-product"]` on a live site, 2026-12-02); a wrapping element broke them.
  * Only the opening tag changes.
  *
+ * ⛔ A SITE THAT ALREADY STYLES A MODULE KEEPS IT. Three live sites patch their own store pages in their own CSS
+ * (`[data-section-kind="store"] [data-store-product].card{…}`, 2026-12-02). Gap-filling around such a patch broke it
+ * (a template card padding the site's flush product tiles), so a section whose kind (or root class) the site's own
+ * stylesheets already name is not marked at all. Linked stylesheets can't be read at serve time and don't count.
+ *
+ * ⛔ THE SITE'S OWN VARIABLES WIN. Template tokens share names with sites' own (`--fs-h2` on a live site): set on the
+ * section, they shrank the site's own headings there (52 → 35 px, 2026-12-02). The sheet sets no custom property the
+ * site's CSS sets.
+ *
  * ⛔ SERVE TIME ONLY. No page, header or snippet row is written; the editor never sees this. A page without the
  * Keystone layer (a v2 template site, a legacy site) and a page with no module section come back unchanged, byte for
  * byte. A page that already carries the derived style is returned as it is, so the transform can run twice.
@@ -20,6 +29,7 @@
  * Pure apart from a small memo of derived CSS per layer hash. Analog: utils/members-default-style.ts.
  */
 
+import { createHash } from 'crypto';
 import { deriveModuleCss, MODULE_LOOK_ATTRIBUTE, neutralTokenCss } from './module-look-css';
 import { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations } from './readable-on-primary';
 
@@ -47,11 +57,56 @@ const SITE_SHELL_STYLE = /<style\b[^>]*\bdata-alloro-site-shell\b/i;
 const SECTION_OPEN = /<section\b[^>]*>/gi;
 const SECTION_KIND = /\bdata-section-kind=["']([a-z0-9-]+)["']/i;
 const CLASS_LIST = /\bclass=["']([^"']*)["']/i;
+const STYLE_BLOCK = /<style\b([^>]*)>([\s\S]*?)<\/style>/gi;
+/** Style blocks that are Alloro's own, not the site's: the Keystone layer, the Members fallback, this sheet. */
+const OWN_STYLE = /\bdata-(?:keystone-layer|alloro-members-default|alloro-module-look)\b/i;
+const KIND_SELECTOR = /\[\s*data-section-kind\s*([~|^$*]?)=\s*["']?([a-z0-9-]+)["']?\s*(?:i\s*)?\]/gi;
+const ROOT_CLASS_SELECTOR = /\.(alloro-members|alloro-courses)(?![\w-])/g;
+/** A custom property being set (`--fs-h2:`), not read (`var(--fs-h2)`). */
+const CUSTOM_PROPERTY_SET = /(?<![\w(,-])(--[A-Za-z0-9_-]+)\s*:/g;
 
 /** Derived CSS per layer hash and shell kind. Small: one entry per site's layer version. */
 const derivedCache = new Map<string, string | null>();
 const DERIVED_CACHE_LIMIT = 500;
 const warnedLayers = new Set<string>();
+
+/** One `[data-section-kind…]` test from a site's CSS. */
+interface KindTest { op: string; value: string }
+
+function kindMatches({ op, value }: KindTest, kind: string): boolean {
+  if (op === '^') return kind.startsWith(value);
+  if (op === '$') return kind.endsWith(value);
+  if (op === '*') return kind.includes(value);
+  if (op === '|') return kind === value || kind.startsWith(`${value}-`);
+  return kind === value;
+}
+
+/** What the site's own inline stylesheets on this page already say. */
+export interface SiteStyles {
+  /** True when the site's CSS names the section: its module kind through any `[data-section-kind]` test, or its root class. */
+  styles: (tag: string) => boolean;
+  /** Custom properties the site's CSS sets (`--fs-h2`): the module sheet never sets them, so the site's values reach in. */
+  customProperties: ReadonlySet<string>;
+}
+
+export function readSiteStyles(html: string): SiteStyles {
+  const kinds: KindTest[] = [];
+  const roots = new Set<string>();
+  const customProperties = new Set<string>();
+  for (const [, attrs, css] of html.matchAll(STYLE_BLOCK)) {
+    if (OWN_STYLE.test(attrs)) continue;
+    for (const [, op, value] of css.matchAll(KIND_SELECTOR)) kinds.push({ op, value: value.toLowerCase() });
+    for (const [, name] of css.matchAll(ROOT_CLASS_SELECTOR)) roots.add(name);
+    for (const [, name] of css.matchAll(CUSTOM_PROPERTY_SET)) customProperties.add(name);
+  }
+  const styles = (tag: string): boolean => {
+    const kind = SECTION_KIND.exec(tag)?.[1].toLowerCase();
+    if (kind) return kinds.some((test) => kindMatches(test, kind));
+    const classes = CLASS_LIST.exec(tag)?.[1].split(/\s+/) ?? [];
+    return classes.some((name) => roots.has(name));
+  };
+  return { styles, customProperties };
+}
 
 /** True for the opening tag of a section a module publisher wrote. */
 export function isModuleSectionTag(tag: string): boolean {
@@ -61,25 +116,33 @@ export function isModuleSectionTag(tag: string): boolean {
   return !!classes && classes[1].split(/\s+/).some((name) => MODULE_ROOT_CLASSES.has(name));
 }
 
-/** The page with every module section's opening tag marked, or null when there is none. */
-export function markModuleSections(html: string): string | null {
+/**
+ * The page with the opening tag of every module section the site doesn't already style marked, or null when there is
+ * none.
+ */
+export function markModuleSections(html: string, site: SiteStyles = readSiteStyles(html)): string | null {
   let marked = 0;
   const out = html.replace(SECTION_OPEN, (tag) => {
-    if (!isModuleSectionTag(tag) || tag.includes(MODULE_LOOK_ATTRIBUTE)) return tag;
+    if (!isModuleSectionTag(tag) || tag.includes(MODULE_LOOK_ATTRIBUTE) || site.styles(tag)) return tag;
     marked += 1;
     return `<section ${MODULE_LOOK_ATTRIBUTE}${tag.slice('<section'.length)}`;
   });
   return marked === 0 ? null : out;
 }
 
-/** The derived CSS for one layer, memoized by its content hash (the CSS text when it has none). */
-function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean): string | null {
-  const key = `${isLayeredSite ? 'L' : 'U'}:${CONTENT_HASH.exec(layerTag)?.[1] ?? layerCss}`;
+/**
+ * The derived CSS for one layer and the custom properties the site sets, memoized by the layer's content hash (the CSS
+ * text when it has none).
+ */
+function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean, siteProperties: ReadonlySet<string>): string | null {
+  const names = [...siteProperties].sort().join(',');
+  const key = `${isLayeredSite ? 'L' : 'U'}:${CONTENT_HASH.exec(layerTag)?.[1] ?? layerCss}:${createHash('sha1').update(names).digest('hex')}`;
   if (derivedCache.has(key)) return derivedCache.get(key) ?? null;
   const onPrimary = readableOnPrimary(siteColorsFromLayer(layerCss));
   const css = deriveModuleCss(layerCss, {
     isLayeredSite,
     rootDeclarations: neutralTokenCss(siteTokenDeclarations(layerCss)) + (onPrimary ? `--color-on-primary:${onPrimary};` : ''),
+    siteProperties,
   });
   if (derivedCache.size >= DERIVED_CACHE_LIMIT) derivedCache.clear();
   derivedCache.set(key, css);
@@ -101,9 +164,10 @@ export function withModuleLook(html: string): string {
   if (!layer || html.includes(`<style ${MODULE_LOOK_ATTRIBUTE}`)) return html;
   const layerTag = layer[0].slice(0, layer[0].indexOf('>') + 1);
   try {
-    const marked = markModuleSections(html);
+    const site = readSiteStyles(html);
+    const marked = markModuleSections(html, site);
     if (marked === null) return html;
-    const css = moduleCssFor(layer[1], layerTag, SITE_SHELL_STYLE.test(html));
+    const css = moduleCssFor(layer[1], layerTag, SITE_SHELL_STYLE.test(html), site.customProperties);
     if (!css) return html;
     const at = marked.indexOf(layer[0]) + layer[0].length;
     return `${marked.slice(0, at)}<style ${MODULE_LOOK_ATTRIBUTE}>${css}</style>${marked.slice(at)}`;

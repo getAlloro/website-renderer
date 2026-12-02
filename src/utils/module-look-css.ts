@@ -9,7 +9,8 @@
  * ⛔ NOT THE LAYER ITSELF. Marking a module `data-keystone` lets the unlayered layer beat the site's own CSS, which on
  * a ported shell sits in `@layer components`: content moved from the site's edge (86 → 48 px on a live site) and
  * headings shrank (72 → 35 px), measured in Chromium on 2026-12-02. So this derives a second sheet from the layer's
- * text, scoped to the module marker on the section itself:
+ * text, tied to the module marker on the section itself (`[data-alloro-module-look] .card`, not `@scope`, so no scope
+ * proximity: a module runtime's own fallback look of equal weight still wins on order):
  * - in the site's own `components` layer when the page has a ported shell, unlayered otherwise, so it competes with
  *   the site's CSS on specificity instead of overriding all of it;
  * - the template's type scale is left out: a rule whose element is `.display`, `.h1`–`.h4`, `.lead`, `.body`, `.small` or
@@ -17,12 +18,12 @@
  *   shop's descriptions, 2026-12-02);
  * - EVERY selector is wrapped in `:where()`, so it weighs nothing: any site rule that reaches the element wins, even a
  *   bare `button {…}`, and the layer's value only fills what the site leaves unset (the booking chips that showed as
- *   browser-default buttons, the donation choices, the campaign meter). A scoped rule would otherwise beat an
- *   unscoped site rule of the same weight (scope proximity), which restyled a site's own uppercase `.btn` on a live
- *   product page (2026-12-02). Layout, width and shape stay the site's (Q1 a);
+ *   browser-default buttons, the donation choices, the campaign meter). A weighted rule restyled a site's own
+ *   uppercase `.btn` on a live product page (2026-12-02). Layout, width and shape stay the site's (Q1 a);
  * - the template's own colours and fonts never show: any palette colour or font the site's tokens don't name is reset
  *   to the site's (inherited text, a transparent background, lines drawn from the text colour);
  * - the layer's base rule (text colour and body font on the root) is dropped, so text inherits the site's body;
+ * - no custom property the site's own CSS sets is set here, so the site's `--fs-h2` or `--radius` reach the section;
  * - a selector with one compound also gets a twin that matches the marked section itself (`.section` padding), as
  *   the app's keystoneLayerRootMatch.ts does for blocks; block-root twins (`[data-alloro-template-block]`) are dropped.
  *
@@ -107,6 +108,17 @@ export function rootTwin(selector: string): string | null {
   return `${selector.slice(0, at)}${ROOT_TEST}${selector.slice(at)}`;
 }
 
+const MARK = `[${MODULE_LOOK_ATTRIBUTE}]`;
+
+/**
+ * The selector tied to a marked section without `@scope`: `:scope` becomes the mark, and anything else must sit inside
+ * one. Same matches as `@scope ([mark]) { … }` (no lower bound), but no scope proximity: a module runtime's own fallback
+ * look (events/look.ts) of equal weight, added later, still wins on order.
+ */
+export function anchored(selector: string): string {
+  return selector.includes(':scope') ? selector.replace(/:scope\b/g, MARK) : `${MARK} ${selector}`;
+}
+
 /** One selector list, rewritten for a marked module section; "" when nothing in it can match there. */
 export function rewriteSelectorList(list: string): string {
   const selectors = splitTopLevel(list, (ch) => ch === ',')
@@ -114,7 +126,7 @@ export function rewriteSelectorList(list: string): string {
     .filter((selector) => selector && !BLOCK_ROOT_ONLY.test(selector) && !isTypeScaleSelector(selector))
     .map((selector) => selector.replace(TEMPLATE_ANCESTOR, ':scope'));
   const twins = selectors.map(rootTwin).filter((twin): twin is string => twin !== null);
-  return [...selectors, ...twins].map((selector) => `:where(${selector})`).join(',');
+  return [...selectors, ...twins].map((selector) => `:where(${anchored(selector)})`).join(',');
 }
 
 /** Template palette colours and fonts, and what each becomes when the site's tokens don't name it. */
@@ -144,7 +156,7 @@ function isBaseRule(selector: string, body: string): boolean {
 }
 
 /** Rewrites every style rule in a block of rules, at any depth inside @media / @supports / @container. */
-export function rewriteRules(css: string): string {
+export function rewriteRules(css: string, siteProperties?: ReadonlySet<string>): string {
   let out = '';
   let cursor = 0;
   while (cursor < css.length) {
@@ -155,12 +167,13 @@ export function rewriteRules(css: string): string {
     const prelude = css.slice(cursor, open);
     const body = css.slice(open + 1, end - 1);
     if (GROUPING_AT_RULE.test(prelude)) {
-      out += `${prelude.trim()}{${rewriteRules(body)}}`;
+      out += `${prelude.trim()}{${rewriteRules(body, siteProperties)}}`;
     } else if (/^\s*@/.test(prelude)) {
       out += css.slice(cursor, end).trim();
     } else if (!isBaseRule(prelude, body)) {
       const selectors = rewriteSelectorList(prelude);
-      if (selectors) out += `${selectors}{${body}}`;
+      const kept = withoutProperties(body, siteProperties);
+      if (selectors && kept.trim()) out += `${selectors}{${kept}}`;
     }
     cursor = end;
   }
@@ -182,13 +195,27 @@ export interface ModuleCssOptions {
   isLayeredSite: boolean;
   /** Extra declarations for the marked section, e.g. a readable `--color-on-primary`. */
   rootDeclarations?: string;
+  /** Custom properties the site's own CSS sets: left out everywhere, so the site's values reach the section. */
+  siteProperties?: ReadonlySet<string>;
+}
+
+/** A rule body without the declarations of the given custom properties. */
+export function withoutProperties(body: string, names: ReadonlySet<string> | undefined): string {
+  if (!names || names.size === 0) return body;
+  return splitTopLevel(body, (ch) => ch === ';')
+    .filter((declaration) => {
+      const colon = declaration.indexOf(':');
+      return colon === -1 || !names.has(declaration.slice(0, colon).trim());
+    })
+    .join(';');
 }
 
 /** The module stylesheet's CSS, or null when the layer carries no scoped rules. Throws on unbalanced CSS. */
 export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): string | null {
   const body = layerScopeBody(layerCss);
   if (body === null) return null;
-  const root = options.rootDeclarations ? `:where(:scope){${options.rootDeclarations}}` : '';
-  const scoped = `@scope ([${MODULE_LOOK_ATTRIBUTE}]){${rewriteRules(body.replace(COMMENT, ''))}${root}}`;
-  return options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${scoped}}` : scoped;
+  const rootDeclarations = withoutProperties(options.rootDeclarations ?? '', options.siteProperties);
+  const root = rootDeclarations.trim() ? `:where(${MARK}){${rootDeclarations}}` : '';
+  const rules = `${rewriteRules(body.replace(COMMENT, ''), options.siteProperties)}${root}`;
+  return options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${rules}}` : rules;
 }
