@@ -33,6 +33,7 @@ import { ensureLessonHook, isCoursesEnabled, withLessonHook } from '../services/
 import { withCommunityDefaultStyle } from '../utils/community-default-style';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
+import { withModuleLook } from '../utils/module-look';
 import { renderPostBlockHtml } from '../utils/shortcodes';
 import { processTailwindCSS } from '../utils/tailwind';
 import { localizeVersionedImports } from '../utils/versionedImports';
@@ -739,7 +740,9 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // The sign-in and application pages carry the members section: give them the default members style.
   // The member home carries the community hook while the site's Community switch is on: give it the
   // default community style. The page's own hook decides, so no switch column is read here.
-  const html = project.members_enabled === true ? withCommunityDefaultStyle(withMembersDefaultStyle(withCourses)) : withCourses;
+  const withMembers = project.members_enabled === true ? withCommunityDefaultStyle(withMembersDefaultStyle(withCourses)) : withCourses;
+  // On a Keystone site, the sections a feature switch publishes take the site's look (utils/module-look.ts).
+  const html = withModuleLook(withMembers);
   if (readiness) {
     if (readiness !== await generationPublishedReadinessMarker(project, page)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
