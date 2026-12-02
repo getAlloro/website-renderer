@@ -5,7 +5,7 @@ const { test } = require('node:test');
 // Pure: no database, Redis or app. Fixtures are synthetic copies of the Keystone layer's shape (1.3.0).
 
 const { withModuleLook, markModuleSections, isModuleSectionTag } = require('../dist/utils/module-look');
-const { deriveModuleCss, rewriteSelectorList, isLayoutSelector, blockEnd, rootTwin, neutralTokenCss } = require('../dist/utils/module-look-css');
+const { deriveModuleCss, rewriteSelectorList, blockEnd, rootTwin, neutralTokenCss } = require('../dist/utils/module-look-css');
 const { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations, contrastRatio, parseColor } = require('../dist/utils/readable-on-primary');
 
 // The app's siteTokenCss writes `--color-primary-soft:color-mix(…)`; the template defaults spell it `rgba(…)`.
@@ -93,32 +93,33 @@ test('on a site with unlayered CSS the module rules are unlayered', () => {
   assert.ok(css.startsWith('@scope ([data-alloro-module-look]){'));
 });
 
-test('layout and type-size rules yield to the site; component rules keep their weight', () => {
+test('every rule weighs nothing, so any site rule wins and the layer only fills gaps', () => {
   const css = deriveModuleCss(LAYER_CSS(), { isLayeredSite: false });
   assert.ok(css.includes(':where(.section),:where(.section:where(:scope)){ padding-block: 6.5rem; }'), 'the marked section itself gets the floor');
   assert.ok(css.includes(':where(:scope .container){'), 'the marked section stands in for .site-v2');
   assert.ok(css.includes(':where(.display),:where(.h1),:where(.h2),:where(.display:where(:scope)),:where(.h1:where(:scope)),:where(.h2:where(:scope)){'));
   assert.ok(css.includes(':where(.section--brand .eyebrow){'));
-  assert.ok(css.includes('.btn--primary,.btn--primary:where(:scope){ background: var(--color-primary)'));
-  assert.ok(css.includes('.section .btn{'), 'a button inside a section is a component');
-  assert.ok(css.includes('.choice:has(input:checked),.choice:has(input:checked):where(:scope){'));
-  assert.ok(css.includes('@media (min-width: 48rem){.md\\:grid-cols-3,.md\\:grid-cols-3:where(:scope){'));
+  assert.ok(css.includes(':where(.btn--primary),:where(.btn--primary:where(:scope)){ background: var(--color-primary)'));
+  assert.ok(css.includes(':where(.section .btn){'));
+  assert.ok(css.includes(':where(.choice:has(input:checked)),:where(.choice:has(input:checked):where(:scope)){'));
+  assert.ok(css.includes('@media (min-width: 48rem){:where(.md\\:grid-cols-3),:where(.md\\:grid-cols-3:where(:scope)){'));
   assert.ok(css.includes(':where(.h2),:where(.h2:where(:scope)){ font-size: 3rem; }'), 'inside @media too');
+  assert.ok(css.includes(':where(:scope){ --font-heading: Lora'), 'token blocks weigh nothing too');
   assert.ok(css.includes('@keyframes spin { to { transform: rotate(360deg); } }'));
   assert.ok(!css.includes('data-alloro-template-block'), 'block-root twins dropped');
   assert.ok(!css.includes('comment'), 'comments dropped');
   assert.ok(!css.includes('font-family:var(--font-body)}'), 'the base rule is dropped, so text inherits the site body');
   assert.ok(css.includes('--color-primary:#152f3d'), 'the site tokens stay');
+  const selectors = css.replace(/@media[^{]*\{/g, '').match(/(?:^|})([^{}@]+)\{/g) || [];
+  for (const rule of selectors) {
+    const list = rule.replace(/^}/, '').replace(/\{$/, '');
+    if (list.startsWith('@scope') || /^\s*(to|from|\d+%)\s*$/.test(list)) continue;
+    for (const selector of list.split(/,(?![^(]*\))/)) assert.ok(selector.trim().startsWith(':where('), `weightless: ${selector}`);
+  }
 });
 
 test('selector helpers', () => {
-  assert.ok(isLayoutSelector('.h2'));
-  assert.ok(isLayoutSelector('.section--alt'));
-  assert.ok(isLayoutSelector('.tpl-x > .container--narrow'));
-  assert.ok(!isLayoutSelector('.btn--primary'));
-  assert.ok(!isLayoutSelector('.h2 .btn'));
-  assert.ok(!isLayoutSelector(':scope'));
-  assert.equal(rewriteSelectorList('a, .x:is(.a, .b) .h3'), 'a,:where(.x:is(.a, .b) .h3),a:where(:scope)');
+  assert.equal(rewriteSelectorList('a, .x:is(.a, .b) .h3'), ':where(a),:where(.x:is(.a, .b) .h3),:where(a:where(:scope))');
   assert.equal(rewriteSelectorList(':scope:where([data-alloro-saved-block]) .container'), '');
   assert.equal(rootTwin('.btn::before'), '.btn:where(:scope)::before');
   assert.equal(rootTwin('a:is(.x .y)'), 'a:is(.x .y):where(:scope)', 'a combinator inside parentheses is not top level');

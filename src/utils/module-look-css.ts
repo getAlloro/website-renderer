@@ -12,8 +12,11 @@
  * text, scoped to the module marker on the section itself:
  * - in the site's own `components` layer when the page has a ported shell, unlayered otherwise, so it competes with
  *   the site's CSS on specificity instead of overriding all of it;
- * - layout and type-size rules (`.section`, `.container`, `.h2` …) are wrapped in `:where()`. A site rule for the same
- *   name wins; where the site has none, the layer's value is the floor. Width and shape are a later step (Q1 a);
+ * - EVERY selector is wrapped in `:where()`, so it weighs nothing: any site rule that reaches the element wins, even a
+ *   bare `button {…}`, and the layer's value only fills what the site leaves unset (the booking chips that showed as
+ *   browser-default buttons, the donation choices, the campaign meter). A scoped rule would otherwise beat an
+ *   unscoped site rule of the same weight (scope proximity), which restyled a site's own uppercase `.btn` on a live
+ *   product page (2026-12-02). Layout, width and shape stay the site's (Q1 a);
  * - the template's own colours and fonts never show: any palette colour or font the site's tokens don't name is reset
  *   to the site's (inherited text, a transparent background, lines drawn from the text colour);
  * - the layer's base rule (text colour and body font on the root) is dropped, so text inherits the site's body;
@@ -28,11 +31,6 @@ export const MODULE_LOOK_ATTRIBUTE = 'data-alloro-module-look';
 
 /** The cascade layer a ported shell keeps the site's own stylesheet in (app: generatedShellTransform.ts). */
 export const SITE_SHELL_LAYER = 'components';
-
-/** Elements whose look is layout or type size: the site's own rule for them wins over the layer's. */
-const LAYOUT_CLASSES: ReadonlySet<string> = new Set([
-  'section', 'container', 'display', 'h1', 'h2', 'h3', 'h4', 'lead', 'body', 'small', 'eyebrow',
-]);
 
 /** A selector that only reaches a template or saved block's root. */
 const BLOCK_ROOT_ONLY = /data-alloro-(?:template|saved)-block/;
@@ -88,23 +86,6 @@ function splitTopLevel(text: string, isSeparator: (ch: string) => boolean): stri
   return parts;
 }
 
-/** The selector's subject: its last compound, after the last top-level combinator. */
-function subjectOf(selector: string): string {
-  const compounds = splitTopLevel(selector, (ch) => COMBINATOR.has(ch))
-    .map((part) => part.trim())
-    .filter(Boolean);
-  return compounds[compounds.length - 1] ?? '';
-}
-
-/** True when the subject's first class is a layout or type-size class (`.h2`, `.section--alt`, `.container`). */
-export function isLayoutSelector(selector: string): boolean {
-  const match = /^\.([A-Za-z0-9_-]+)/.exec(subjectOf(selector));
-  if (!match) return false;
-  const name = match[1];
-  const base = name.includes('--') ? name.slice(0, name.indexOf('--')) : name;
-  return LAYOUT_CLASSES.has(base);
-}
-
 /** The root twin of a one-compound selector (`.section` → `.section:where(:scope)`), else null. Weightless. */
 export function rootTwin(selector: string): string | null {
   if (/^(?:html\b|:scope)/.test(selector) || splitTopLevel(selector, (ch) => COMBINATOR.has(ch)).length > 1) return null;
@@ -120,9 +101,7 @@ export function rewriteSelectorList(list: string): string {
     .filter((selector) => selector && !BLOCK_ROOT_ONLY.test(selector))
     .map((selector) => selector.replace(TEMPLATE_ANCESTOR, ':scope'));
   const twins = selectors.map(rootTwin).filter((twin): twin is string => twin !== null);
-  return [...selectors, ...twins]
-    .map((selector) => (isLayoutSelector(selector) ? `:where(${selector})` : selector))
-    .join(',');
+  return [...selectors, ...twins].map((selector) => `:where(${selector})`).join(',');
 }
 
 /** Template palette colours and fonts, and what each becomes when the site's tokens don't name it. */
@@ -196,7 +175,7 @@ export interface ModuleCssOptions {
 export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): string | null {
   const body = layerScopeBody(layerCss);
   if (body === null) return null;
-  const root = options.rootDeclarations ? `:scope{${options.rootDeclarations}}` : '';
+  const root = options.rootDeclarations ? `:where(:scope){${options.rootDeclarations}}` : '';
   const scoped = `@scope ([${MODULE_LOOK_ATTRIBUTE}]){${rewriteRules(body.replace(COMMENT, ''))}${root}}`;
   return options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${scoped}}` : scoped;
 }
