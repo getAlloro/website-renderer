@@ -93,6 +93,7 @@ test('the site\'s kind tests read like CSS: prefix, exact, members root; Alloro\
   assert.ok(styled('.alloro-members .btn{}')('<section class="alloro-members alloro-members-sign-in">'));
   assert.ok(!styled('.alloro-members-account{}')('<section class="alloro-members">'));
   assert.ok(!styled('.alloro-members .btn{}', ' data-alloro-members-default')('<section class="alloro-members">'));
+  assert.ok(!styled('.alloro-members .btn{}', ' data-alloro-community-default')('<section class="alloro-members">'), 'the community default style is Alloro\'s own');
   assert.ok(!styled('[data-section-kind="store"]{}', ' data-keystone-layer="1.3.0"')('<section data-section-kind="store">'));
   assert.ok(styled('section[data-store] .h2{}')('<section data-section-kind="store">'), 'the Store section by its own attribute');
   assert.ok(styled('[data-store-products] article.card h3{}')('<section data-section-kind="store-thank-you">'));
