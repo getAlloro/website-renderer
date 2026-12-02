@@ -7,7 +7,7 @@ const { test } = require('node:test');
 
 process.env.AWS_S3_IMPORTS_BUCKET = 'alloro-main-bucket';
 process.env.AWS_S3_IMPORTS_REGION = 'us-east-1';
-const { buildVideoEmbed, mediaLibraryHost } = require('../dist/utils/video-embed');
+const { buildVideoEmbed, mediaLibraryHost, vimeoPlayerUrl } = require('../dist/utils/video-embed');
 
 const FRAME = 'position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:12px;';
 const FILL = 'position:absolute;top:0;left:0;width:100%;height:100%;border:0;';
@@ -62,4 +62,42 @@ test('nothing in the file address can break out of the src attribute', () => {
     assert.match(html, /^<video src="[^"<>]*" controls /, url);
     assert.ok(!/<script|onerror=x"|<b>/.test(html), html);
   }
+});
+
+// Unlisted Vimeo videos play only with their private code (h=). Ids and codes below are made up.
+const PLAYER = 'https://player.vimeo.com/video/';
+
+test('a public Vimeo link is unchanged', () => {
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333'), `${PLAYER}111222333`);
+  assert.equal(vimeoPlayerUrl('vimeo.com/111222333'), `${PLAYER}111222333`);
+  assert.equal(vimeoPlayerUrl('https://player.vimeo.com/video/111222333'), `${PLAYER}111222333`);
+});
+
+test('an unlisted Vimeo link keeps its private code', () => {
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333/a1b2c3d4e5'), `${PLAYER}111222333?h=a1b2c3d4e5`);
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333/a1b2c3d4e5/'), `${PLAYER}111222333?h=a1b2c3d4e5`);
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333?h=a1b2c3d4e5'), `${PLAYER}111222333?h=a1b2c3d4e5`);
+  assert.equal(vimeoPlayerUrl('https://player.vimeo.com/video/111222333?h=a1b2c3d4e5'), `${PLAYER}111222333?h=a1b2c3d4e5`);
+  assert.equal(
+    buildVideoEmbed('https://vimeo.com/111222333/a1b2c3d4e5'),
+    `<div style="${FRAME}"><iframe src="${PLAYER}111222333?h=a1b2c3d4e5" style="${FILL}" allow="autoplay;fullscreen;picture-in-picture" allowfullscreen></iframe></div>`
+  );
+});
+
+test('the private code is found among other params; the rest are dropped', () => {
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333/a1b2c3d4e5?share=copy'), `${PLAYER}111222333?h=a1b2c3d4e5`);
+  assert.equal(
+    vimeoPlayerUrl('https://player.vimeo.com/video/111222333?badge=0&h=a1b2c3d4e5&autopause=0#t=30s'),
+    `${PLAYER}111222333?h=a1b2c3d4e5`
+  );
+  assert.equal(vimeoPlayerUrl('https://player.vimeo.com/video/111222333?badge=0&amp;h=a1b2c3d4e5'), `${PLAYER}111222333?h=a1b2c3d4e5`);
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333?share=copy'), `${PLAYER}111222333`);
+});
+
+test('a private code that is not letters and digits is ignored', () => {
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333/a1b2"onload=x'), `${PLAYER}111222333`);
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333?h=a1"b2'), `${PLAYER}111222333`);
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/111222333?hh=a1b2'), `${PLAYER}111222333`);
+  assert.equal(vimeoPlayerUrl('https://vimeo.com/showcase/abc'), null);
+  assert.equal(vimeoPlayerUrl(''), null);
 });
