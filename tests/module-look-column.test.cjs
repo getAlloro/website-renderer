@@ -31,3 +31,10 @@ test('a site that insets its container or pads its sections gets no column of ou
   assert.equal(siteColumnCss(PAGE, `${SHELL_CSS}section{padding:100px 28px}`, T, false), '');
   assert.equal(siteColumnCss(PAGE, '.hdr{display:flex}', T, false), '', 'no header class sets a width');
 });
+
+test('a ported shell that keeps its CSS in @layer components still gives its column (Tester round 3, A4)', () => {
+  const layered = `@layer theme, base, components, utilities;\n@layer components {\n${SHELL_CSS}\n}`;
+  assert.equal(columnRulesFor(layered, 'wrap', T), columnRulesFor(SHELL_CSS, 'wrap', T));
+  assert.equal(columnRulesFor('@import url(x.css);.wrap{max-width:900px}', 'wrap', T), `${T}{max-width:900px}`, 'a statement before is not a prelude');
+  assert.ok(siteColumnCss(PAGE, layered, T, false).startsWith(`${T}{max-width:1120px`));
+});

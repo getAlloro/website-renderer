@@ -13,6 +13,8 @@
  * ⛔ BOX RULES ONLY. Width, max-width, side margins, side padding and box-sizing; never display, flex, gap or colour
  * (a header wrapper is often also the header's flex row).
  *
+ * Walks into @media, @supports, @container and @layer blocks.
+ *
  * Pure. Same balanced block walk as module-look-css.ts.
  */
 
@@ -22,6 +24,9 @@ const HEADER_OPEN = /<header\b[^>]*>/i;
 const HEADER_SCAN_CHARS = 2000;
 const CLASS_ATTR = /\bclass=["']([^"']*)["']/gi;
 const GROUPING_AT_RULE = /^\s*@(?:media|supports|container)\b/;
+/** A cascade layer block: a ported shell keeps all its CSS in `@layer components {}` (Tester, round 3). Walked into and
+ * flattened; the module sheet already sits in the site's `components` layer on a ported shell. */
+const LAYER_BLOCK = /^\s*@layer\b/;
 /** Box properties a column sets. `width` only as a narrowed width; `margin`/`padding` shorthands are split below. */
 const COLUMN_PROPERTY = /^(?:max-width|margin-inline|margin-left|margin-right|padding-inline|padding-left|padding-right|box-sizing)$/;
 const NARROWED_WIDTH = /^(?:min|calc|clamp)\(/;
@@ -78,9 +83,13 @@ export function columnRulesFor(css: string, name: string, target: string): strin
     if (open === -1) break;
     const end = blockEnd(css, open);
     if (end === -1) return '';
-    const prelude = css.slice(cursor, open).replace(/\/\*[\s\S]*?\*\//g, '');
+    const raw = css.slice(cursor, open).replace(/\/\*[\s\S]*?\*\//g, '');
+    // Statements before the block (`@layer theme, base, components;`, `@import …;`) are not part of its prelude.
+    const prelude = raw.slice(raw.lastIndexOf(';') + 1);
     const body = css.slice(open + 1, end - 1);
-    if (GROUPING_AT_RULE.test(prelude)) {
+    if (LAYER_BLOCK.test(prelude)) {
+      out += columnRulesFor(body, name, target);
+    } else if (GROUPING_AT_RULE.test(prelude)) {
       const inner = columnRulesFor(body, name, target);
       if (inner) out += `${prelude.trim()}{${inner}}`;
     } else if (prelude.split(',').some((selector) => own.test(selector.trim()))) {

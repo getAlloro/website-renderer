@@ -5,7 +5,7 @@ const { test } = require('node:test');
 // Pure: no database, Redis or app. Fixtures are synthetic copies of the Keystone layer's shape (1.3.0).
 
 const { withModuleLook, markModuleSections, isModuleSectionTag, readSiteStyles } = require('../dist/utils/module-look');
-const { deriveModuleCss, linkTextRule, splitPseudoElement, withoutShape, MEMBERS_FILL, rewriteSelectorList, blockEnd, rootTwin, neutralTokenCss, isTypeScaleSelector, withoutSectionGutter, BOOKING_CALENDAR_CAP } = require('../dist/utils/module-look-css');
+const { deriveModuleCss, linkTextRule, splitPseudoElement, withoutShape, MEMBERS_FILL, rewriteSelectorList, blockEnd, PLAIN_HEADING_FACE, rootTwin, neutralTokenCss, isTypeScaleSelector, withoutSectionGutter, BOOKING_CALENDAR_CAP } = require('../dist/utils/module-look-css');
 const { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations, contrastRatio, parseColor } = require('../dist/utils/readable-on-primary');
 
 // The app's siteTokenCss writes `--color-primary-soft:color-mix(…)`; the template defaults spell it `rgba(…)`.
@@ -160,6 +160,12 @@ test('no pseudo-element anywhere in the derived sheet sits inside :where() (the 
     found += 1;
   }
   assert.ok(found > 0 && /::before|::marker|:after|::first-line/.test(css), 'the fixture produced weightless pseudo-element rules');
+});
+
+test('a plain module heading takes the site heading face, weightless, on unlayered sites only (Tester round 3, A1)', () => {
+  assert.equal(PLAIN_HEADING_FACE, ':where([data-alloro-module-look] :is(h1,h2,h3)){font-family:var(--font-heading)}');
+  assert.ok(deriveModuleCss(LAYER_CSS(), { isLayeredSite: false }).startsWith(PLAIN_HEADING_FACE));
+  assert.ok(!deriveModuleCss(LAYER_CSS(), { isLayeredSite: true }).includes(PLAIN_HEADING_FACE), 'a ported shell keeps its own heading rules, even in base');
 });
 
 test('corners stay the site\'s: no radius and no radius token', () => {

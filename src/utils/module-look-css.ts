@@ -200,6 +200,13 @@ export function withoutSectionGutter(prelude: string, body: string): string {
 export const BOOKING_CALENDAR_CAP =
   `:where(${MARK} [data-booking-body] .card:not(:has(> [data-booking-times]:not([hidden])))){max-width:30rem}`;
 
+/**
+ * A plain module heading (`h1`–`h3` with no heading class: the Members sign-in title) takes the site's heading face,
+ * weightless, so any site heading rule wins (Tester round 3, A1). Unlayered sites only: on a ported shell this sheet
+ * sits in `components`, which would beat a site heading rule kept in `base`.
+ */
+export const PLAIN_HEADING_FACE = `:where(${MARK} :is(h1,h2,h3)){font-family:var(--font-heading)}`;
+
 /** Rewrites every style rule in a block of rules, at any depth inside @media / @supports / @container. */
 export interface SiteFacts {
   siteProperties?: ReadonlySet<string>;
@@ -325,6 +332,6 @@ export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): st
     siteInsetsContainer: options.siteInsetsContainer || !!options.columnCss,
     siteClasses: options.siteClasses,
   };
-  const rules = `${rewriteRules(body.replace(COMMENT, ''), site)}${options.columnCss ?? ''}${BOOKING_CALENDAR_CAP}${root}`;
+  const rules = `${options.isLayeredSite ? '' : PLAIN_HEADING_FACE}${rewriteRules(body.replace(COMMENT, ''), site)}${options.columnCss ?? ''}${BOOKING_CALENDAR_CAP}${root}`;
   return `${options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${rules}}` : rules}${MEMBERS_FILL}`;
 }
