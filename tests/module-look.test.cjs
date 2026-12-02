@@ -5,7 +5,7 @@ const { test } = require('node:test');
 // Pure: no database, Redis or app. Fixtures are synthetic copies of the Keystone layer's shape (1.3.0).
 
 const { withModuleLook, markModuleSections, isModuleSectionTag, readSiteStyles } = require('../dist/utils/module-look');
-const { deriveModuleCss, rewriteSelectorList, blockEnd, rootTwin, neutralTokenCss, isTypeScaleSelector } = require('../dist/utils/module-look-css');
+const { deriveModuleCss, rewriteSelectorList, blockEnd, rootTwin, neutralTokenCss, isTypeScaleSelector, withoutSectionGutter, BOOKING_CALENDAR_CAP } = require('../dist/utils/module-look-css');
 const { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations, contrastRatio, parseColor } = require('../dist/utils/readable-on-primary');
 
 // The app's siteTokenCss writes `--color-primary-soft:color-mix(…)`; the template defaults spell it `rgba(…)`.
@@ -103,6 +103,30 @@ test('the module sheet never sets a custom property the site\'s own CSS sets', (
   const css = deriveModuleCss(layer, { isLayeredSite: false, rootDeclarations: '--radius:4px;--color-ink:initial;', siteProperties: site.customProperties });
   assert.ok(!css.includes('--fs-h2:') && !css.includes('--radius:'), css);
   assert.ok(css.includes('--fs-h4:1.3rem') && css.includes('border-radius:var(--radius)') && css.includes('--color-ink:initial'), css);
+});
+
+test('a site that insets its own container gets no side gutter on the section; other sites keep it', () => {
+  assert.equal(withoutSectionGutter('.section, .section:where(:scope)', ' padding: var(--space-section) var(--gutter); color: red; '),
+    'padding-block:var(--space-section) var(--space-section); color: red; ');
+  assert.equal(withoutSectionGutter('.section', 'padding:1rem 2rem 3rem 4rem'), 'padding-block:1rem 3rem');
+  assert.equal(withoutSectionGutter('.section .card', 'padding:1rem 2rem'), 'padding:1rem 2rem', 'only the section itself');
+  const layer = '@scope ([data-keystone]){.section { padding: 6rem var(--gutter); }@media (min-width: 48rem){.section{padding:8rem 3rem}}}';
+  assert.ok(deriveModuleCss(layer, { isLayeredSite: false, siteInsetsContainer: true }).includes('{padding-block:8rem 8rem}'));
+  assert.ok(deriveModuleCss(layer, { isLayeredSite: false }).includes('{ padding: 6rem var(--gutter); }'));
+  const insets = (css, attrs = '') => readSiteStyles(`<style${attrs}>${css}</style>`).insetsContainer;
+  assert.ok(insets('.container {   width: min(100% - (var(--gutter) * 2), 1180px);   margin-inline: auto; }'));
+  assert.ok(insets('.wrap .container{padding-inline:24px}'));
+  assert.ok(insets('.x,.container{padding:0 1rem}'));
+  assert.ok(!insets('.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}', ' data-tailwind-compiled'));
+  assert.ok(!insets('.container{width:100%;max-width:1200px;margin:0 auto}'));
+  assert.ok(!insets('.container-fluid{padding:0 1rem}'));
+});
+
+test('the booking calendar alone in its wide card is capped at 30rem; with times beside it the card keeps its width', () => {
+  const css = deriveModuleCss(LAYER_CSS(), { isLayeredSite: true });
+  assert.ok(css.includes(BOOKING_CALENDAR_CAP));
+  assert.ok(BOOKING_CALENDAR_CAP.includes('[data-booking-body] .card:not(:has(> [data-booking-times]:not([hidden])))'));
+  assert.ok(BOOKING_CALENDAR_CAP.endsWith('{max-width:30rem}'));
 });
 
 test('unbalanced layer CSS leaves the page unchanged', () => {

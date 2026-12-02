@@ -24,6 +24,12 @@
  *   to the site's (inherited text, a transparent background, lines drawn from the text colour);
  * - the layer's base rule (text colour and body font on the root) is dropped, so text inherits the site's body;
  * - no custom property the site's own CSS sets is set here, so the site's `--fs-h2` or `--radius` reach the section;
+ * - when the site's own CSS already insets its `.container` (side padding, or a width narrower than the page), the
+ *   template's side gutter on `.section` is left out: on top of the site's inset it narrowed a live event page's column
+ *   by 20 px a side at 390 (Super Dave, 2026-12-03). A site that doesn't inset its container keeps the gutter (a
+ *   thank-you page whose text touched the screen edge), and a site's own section padding still wins over it;
+ * - one rule of its own: the booking calendar, alone in its card on a wide screen, is capped at 30rem and left-aligned
+ *   (Super Dave, 2026-12-03); once a day's times come in beside it, the card keeps its full width;
  * - a selector with one compound also gets a twin that matches the marked section itself (`.section` padding), as
  *   the app's keystoneLayerRootMatch.ts does for blocks; block-root twins (`[data-alloro-template-block]`) are dropped.
  *
@@ -155,8 +161,25 @@ function isBaseRule(selector: string, body: string): boolean {
   return declarations.length > 0 && declarations.every((declaration) => BASE_RULE_PROPERTIES.test(declaration));
 }
 
+/** The one selector the template's section gutter is written on. */
+const SECTION_SELECTOR = '.section';
+const PADDING_SHORTHAND = /(^|;)\s*padding\s*:([^;]*)/;
+
+/** A `.section` rule's body with its side padding left out (the vertical part kept); other rules unchanged. */
+export function withoutSectionGutter(prelude: string, body: string): string {
+  const isSection = splitTopLevel(prelude, (ch) => ch === ',').some((selector) => selector.trim() === SECTION_SELECTOR);
+  const match = isSection ? PADDING_SHORTHAND.exec(body) : null;
+  if (!match) return body;
+  const [top, , bottom = top] = splitTopLevel(match[2].trim(), (ch) => ch === ' ').filter(Boolean);
+  return body.replace(PADDING_SHORTHAND, `$1padding-block:${top} ${bottom}`);
+}
+
+/** The booking calendar alone in its wide card (the runtime's `.card` with no times beside it): 30rem, left-aligned. */
+export const BOOKING_CALENDAR_CAP =
+  `:where(${MARK} [data-booking-body] .card:not(:has(> [data-booking-times]:not([hidden])))){max-width:30rem}`;
+
 /** Rewrites every style rule in a block of rules, at any depth inside @media / @supports / @container. */
-export function rewriteRules(css: string, siteProperties?: ReadonlySet<string>): string {
+export function rewriteRules(css: string, siteProperties?: ReadonlySet<string>, siteInsetsContainer = false): string {
   let out = '';
   let cursor = 0;
   while (cursor < css.length) {
@@ -167,12 +190,13 @@ export function rewriteRules(css: string, siteProperties?: ReadonlySet<string>):
     const prelude = css.slice(cursor, open);
     const body = css.slice(open + 1, end - 1);
     if (GROUPING_AT_RULE.test(prelude)) {
-      out += `${prelude.trim()}{${rewriteRules(body, siteProperties)}}`;
+      out += `${prelude.trim()}{${rewriteRules(body, siteProperties, siteInsetsContainer)}}`;
     } else if (/^\s*@/.test(prelude)) {
       out += css.slice(cursor, end).trim();
     } else if (!isBaseRule(prelude, body)) {
       const selectors = rewriteSelectorList(prelude);
-      const kept = withoutProperties(body, siteProperties);
+      const own = withoutProperties(body, siteProperties);
+      const kept = siteInsetsContainer ? withoutSectionGutter(prelude, own) : own;
       if (selectors && kept.trim()) out += `${selectors}{${kept}}`;
     }
     cursor = end;
@@ -197,6 +221,8 @@ export interface ModuleCssOptions {
   rootDeclarations?: string;
   /** Custom properties the site's own CSS sets: left out everywhere, so the site's values reach the section. */
   siteProperties?: ReadonlySet<string>;
+  /** The site's own CSS insets `.container`: the template's side gutter on `.section` is left out. */
+  siteInsetsContainer?: boolean;
 }
 
 /** A rule body without the declarations of the given custom properties. */
@@ -216,6 +242,6 @@ export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): st
   if (body === null) return null;
   const rootDeclarations = withoutProperties(options.rootDeclarations ?? '', options.siteProperties);
   const root = rootDeclarations.trim() ? `:where(${MARK}){${rootDeclarations}}` : '';
-  const rules = `${rewriteRules(body.replace(COMMENT, ''), options.siteProperties)}${root}`;
+  const rules = `${rewriteRules(body.replace(COMMENT, ''), options.siteProperties, options.siteInsetsContainer)}${BOOKING_CALENDAR_CAP}${root}`;
   return options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${rules}}` : rules;
 }

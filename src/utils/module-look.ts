@@ -62,6 +62,10 @@ const STYLE_BLOCK = /<style\b([^>]*)>([\s\S]*?)<\/style>/gi;
 const OWN_STYLE = /\bdata-(?:keystone-layer|alloro-members-default|alloro-module-look)\b/i;
 const KIND_SELECTOR = /\[\s*data-section-kind\s*([~|^$*]?)=\s*["']?([a-z0-9-]+)["']?\s*(?:i\s*)?\]/gi;
 const ROOT_CLASS_SELECTOR = /\.(alloro-members|alloro-courses)(?![\w-])/g;
+/** Compiled Tailwind: its `.container` is the utility (width + max-width, no inset), not the site's own. */
+const GENERATED_STYLE = /\bdata-tailwind-compiled\b/i;
+/** A rule on `.container` (alone or as the last compound) that insets it: side padding, or a width narrower than the page. */
+const CONTAINER_INSET = /(?:^|[\s,>}])\.container\s*(?:,[^{}]*)?\{[^{}]*(?:padding(?:-inline|-left|-right)?\s*:|(?:^|[\s;{])width\s*:\s*(?:min|calc|clamp)\()/;
 /** A custom property being set (`--fs-h2:`), not read (`var(--fs-h2)`). */
 const CUSTOM_PROPERTY_SET = /(?<![\w(,-])(--[A-Za-z0-9_-]+)\s*:/g;
 
@@ -87,14 +91,18 @@ export interface SiteStyles {
   styles: (tag: string) => boolean;
   /** Custom properties the site's CSS sets (`--fs-h2`): the module sheet never sets them, so the site's values reach in. */
   customProperties: ReadonlySet<string>;
+  /** The site's own CSS insets `.container` (padding or a narrowed width), so the section needs no side gutter of ours. */
+  insetsContainer: boolean;
 }
 
 export function readSiteStyles(html: string): SiteStyles {
   const kinds: KindTest[] = [];
   const roots = new Set<string>();
   const customProperties = new Set<string>();
+  let insetsContainer = false;
   for (const [, attrs, css] of html.matchAll(STYLE_BLOCK)) {
     if (OWN_STYLE.test(attrs)) continue;
+    if (!insetsContainer && !GENERATED_STYLE.test(attrs)) insetsContainer = CONTAINER_INSET.test(css);
     for (const [, op, value] of css.matchAll(KIND_SELECTOR)) kinds.push({ op, value: value.toLowerCase() });
     for (const [, name] of css.matchAll(ROOT_CLASS_SELECTOR)) roots.add(name);
     for (const [, name] of css.matchAll(CUSTOM_PROPERTY_SET)) customProperties.add(name);
@@ -105,7 +113,7 @@ export function readSiteStyles(html: string): SiteStyles {
     const classes = CLASS_LIST.exec(tag)?.[1].split(/\s+/) ?? [];
     return classes.some((name) => roots.has(name));
   };
-  return { styles, customProperties };
+  return { styles, customProperties, insetsContainer };
 }
 
 /** True for the opening tag of a section a module publisher wrote. */
@@ -134,15 +142,17 @@ export function markModuleSections(html: string, site: SiteStyles = readSiteStyl
  * The derived CSS for one layer and the custom properties the site sets, memoized by the layer's content hash (the CSS
  * text when it has none).
  */
-function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean, siteProperties: ReadonlySet<string>): string | null {
-  const names = [...siteProperties].sort().join(',');
-  const key = `${isLayeredSite ? 'L' : 'U'}:${CONTENT_HASH.exec(layerTag)?.[1] ?? layerCss}:${createHash('sha1').update(names).digest('hex')}`;
+function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean, site: SiteStyles): string | null {
+  const names = [...site.customProperties].sort().join(',');
+  const shape = `${isLayeredSite ? 'L' : 'U'}${site.insetsContainer ? 'I' : 'G'}`;
+  const key = `${shape}:${CONTENT_HASH.exec(layerTag)?.[1] ?? layerCss}:${createHash('sha1').update(names).digest('hex')}`;
   if (derivedCache.has(key)) return derivedCache.get(key) ?? null;
   const onPrimary = readableOnPrimary(siteColorsFromLayer(layerCss));
   const css = deriveModuleCss(layerCss, {
     isLayeredSite,
     rootDeclarations: neutralTokenCss(siteTokenDeclarations(layerCss)) + (onPrimary ? `--color-on-primary:${onPrimary};` : ''),
-    siteProperties,
+    siteProperties: site.customProperties,
+    siteInsetsContainer: site.insetsContainer,
   });
   if (derivedCache.size >= DERIVED_CACHE_LIMIT) derivedCache.clear();
   derivedCache.set(key, css);
@@ -167,7 +177,7 @@ export function withModuleLook(html: string): string {
     const site = readSiteStyles(html);
     const marked = markModuleSections(html, site);
     if (marked === null) return html;
-    const css = moduleCssFor(layer[1], layerTag, SITE_SHELL_STYLE.test(html), site.customProperties);
+    const css = moduleCssFor(layer[1], layerTag, SITE_SHELL_STYLE.test(html), site);
     if (!css) return html;
     const at = marked.indexOf(layer[0]) + layer[0].length;
     return `${marked.slice(0, at)}<style ${MODULE_LOOK_ATTRIBUTE}>${css}</style>${marked.slice(at)}`;
