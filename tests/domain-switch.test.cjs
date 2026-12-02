@@ -45,6 +45,7 @@ function query(table) {
         const group = {
           where: (key, expected) => { track(key); conditions.push(matches(key, expected)); return group; },
           orWhere: (key, expected) => { track(key); conditions.push(matches(key, expected)); return group; },
+          orWhereNotNull: (key) => { track(key); conditions.push((row) => row[key] != null); return group; },
         };
         column.call(group);
         result = result.filter((row) => conditions.some((condition) => condition(row)));
@@ -164,7 +165,7 @@ function touchedDomainSwitchSchema() {
 test('a verified domain resolves exactly as before and never reaches the fallbacks', async () => {
   // Another project holding this host as its pending domain must not shadow it.
   rows.projects.push(project({ id: 'project-b', custom_domain: 'other.test', custom_domain_alt: null, pending_custom_domain: 'www.new.test' }));
-  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-b', from_domain: 'www.new.test' }];
+  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-b', from_domain: 'www.new.test', kind: 'switch' }];
 
   const served = await request('www.new.test', '/about');
   assert.equal(served.status, 200);
@@ -205,8 +206,8 @@ test('a pending domain on a project with no verified domain, or an archived one,
 
 test('an old domain 301s to the serving host with path and query preserved', async () => {
   rows.project_domain_redirects = [
-    { id: 'r1', project_id: 'project-a', from_domain: 'old.test' },
-    { id: 'r2', project_id: 'project-a', from_domain: 'www.old.test' },
+    { id: 'r1', project_id: 'project-a', from_domain: 'old.test', kind: 'switch' },
+    { id: 'r2', project_id: 'project-a', from_domain: 'www.old.test', kind: 'switch' },
   ];
   for (const host of ['old.test', 'www.old.test']) {
     const response = await request(host, '/about?utm_source=card&x=1');
@@ -219,14 +220,14 @@ test('an old domain 301s to the serving host with path and query preserved', asy
 
 test('an old domain redirects to the bare host when the project has no www twin', async () => {
   rows.projects = [project({ custom_domain_alt: 'shop.new.test' })];
-  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'old.test' }];
+  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'old.test', kind: 'switch' }];
   const response = await request('old.test', '/');
   assert.equal(response.status, 301);
   assert.equal(response.headers.location, 'https://new.test/');
 });
 
 test('a redirect row for an archived or unverified project is not honored', async () => {
-  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'old.test' }];
+  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'old.test', kind: 'switch' }];
 
   rows.projects = [project({ archived_at: '2026-10-20' })];
   assert.equal((await request('old.test', '/about')).status, 404);
@@ -237,7 +238,7 @@ test('a redirect row for an archived or unverified project is not honored', asyn
 });
 
 test('a missing domain-switch table or column means no match, not a 500', async () => {
-  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'old.test' }];
+  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'old.test', kind: 'switch' }];
   rows.projects.push(project({ id: 'project-b', custom_domain: 'other.test', pending_custom_domain: 'pending.test' }));
   failures = (table, columns) => {
     if (table === 'project_domain_redirects') return schemaError('42P01');
@@ -261,7 +262,7 @@ test('any other database error from a fallback still surfaces', async () => {
 
 test('the TLS ask allows pending and redirect domains, existence only', async () => {
   rows.projects = [project({ custom_domain: 'old.test', custom_domain_alt: 'www.old.test', pending_custom_domain: 'new.test', pending_custom_domain_alt: 'www.new.test' })];
-  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-z', from_domain: 'former.test' }];
+  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-z', from_domain: 'former.test', kind: 'switch' }];
 
   for (const domain of ['old.test', 'www.old.test', 'new.test', 'www.new.test', 'former.test']) {
     const response = await request('renderer.internal', `/verify-domain?domain=${domain}`);
@@ -275,4 +276,41 @@ test('the TLS ask treats a missing domain-switch schema as no match', async () =
     table === 'project_domain_redirects' || columns.has('pending_custom_domain') ? schemaError('42P01') : null;
   assert.equal((await request('renderer.internal', '/verify-domain?domain=new.test')).status, 200);
   assert.equal((await request('renderer.internal', '/verify-domain?domain=unknown.test')).status, 404);
+});
+
+// Extra domains (Alloro plans/11232026-extra-domain-forwarding): the same table
+// holds domains an owner added; they are live only once verified_at is set.
+
+function extraRow(from_domain, verified_at) {
+  return { id: `x:${from_domain}`, project_id: 'project-a', from_domain, kind: 'extra', added_as: 'extra.test', verified_at };
+}
+
+test('an extra domain waiting for its DNS gets no 301 and no certificate', async () => {
+  rows.project_domain_redirects = [extraRow('extra.test', null), extraRow('www.extra.test', null)];
+  for (const host of ['extra.test', 'www.extra.test']) {
+    assert.equal((await request(host, '/about')).status, 404, host);
+    assert.equal((await request('renderer.internal', `/verify-domain?domain=${host}`)).status, 404, host);
+  }
+  assert.equal(await projects.getDomainRedirectTarget('extra.test'), null);
+});
+
+test('a verified extra domain 301s to the serving host and gets a certificate', async () => {
+  rows.project_domain_redirects = [extraRow('extra.test', '2026-11-23'), extraRow('www.extra.test', '2026-11-23')];
+  for (const host of ['extra.test', 'www.extra.test']) {
+    const response = await request(host, '/about?utm_source=card');
+    assert.equal(response.status, 301, host);
+    assert.equal(response.headers.location, 'https://www.new.test/about?utm_source=card');
+    assert.equal((await request('renderer.internal', `/verify-domain?domain=${host}`)).status, 200, host);
+  }
+});
+
+test('before the extra-domain columns exist, old switch domains still 301 and keep their certificate', async () => {
+  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'old.test' }];
+  failures = (table, columns) =>
+    table === 'project_domain_redirects' && (columns.has('kind') || columns.has('verified_at')) ? schemaError('42703') : null;
+
+  const response = await request('old.test', '/about');
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.location, 'https://www.new.test/about');
+  assert.equal((await request('renderer.internal', '/verify-domain?domain=old.test')).status, 200);
 });

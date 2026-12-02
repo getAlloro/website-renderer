@@ -66,6 +66,44 @@ async function withMissingSchemaAsNoMatch<T>(lookup: string, run: () => Promise<
   }
 }
 
+// Extra domains (Alloro plans/11232026-extra-domain-forwarding). The same table
+// also holds domains an owner ADDED to forward to the site (kind = 'extra').
+// Those are live only once Alloro saw them point here (verified_at set); an
+// old domain from a switch (kind = 'switch') is live by construction. So both
+// the 301 and the TLS ask read only rows where
+//   kind = 'switch' OR verified_at IS NOT NULL.
+//
+// Deploy order: if the renderer ships before the Alloro migration that adds
+// those columns, the filtered query fails with 42703. Every row in the table
+// is then an old switch domain, so the fallback reads by host alone, exactly
+// as before this change. Without it, a deploy-order slip would make the outer
+// missing-schema guard drop EVERY old-domain redirect.
+let missingExtraColumnsWarned = false;
+
+async function findLiveRedirectRow(domain: string): Promise<{ id: string; project_id: string } | null> {
+  try {
+    const row = await getDb()('project_domain_redirects')
+      .where({ from_domain: domain })
+      .where(function () {
+        this.where('kind', 'switch').orWhereNotNull('verified_at');
+      })
+      .select('id', 'project_id')
+      .first();
+    return row || null;
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code !== '42703') throw err;
+    if (!missingExtraColumnsWarned) {
+      missingExtraColumnsWarned = true;
+      console.warn('[project] extra-domain columns not present yet (42703); every redirect row is an old switch domain');
+    }
+    const row = await getDb()('project_domain_redirects')
+      .where({ from_domain: domain })
+      .select('id', 'project_id')
+      .first();
+    return row || null;
+  }
+}
+
 /**
  * A live project whose PENDING domain (or its alt) is this host. Only projects
  * that still hold a verified current domain qualify — a pending switch exists
@@ -86,17 +124,15 @@ export async function getProjectByPendingDomain(domain: string): Promise<Project
 }
 
 /**
- * The live project an OLD domain now redirects to, if any. The caller derives
+ * The live project an OLD or EXTRA domain now redirects to, if any (an extra
+ * domain only once verified; see findLiveRedirectRow). The caller derives
  * the destination host from the returned project (primaryPublicHost), so the
  * redirect always follows the project's current domain. A redirect row whose
  * project is archived or no longer has a verified domain is not honored.
  */
 export async function getDomainRedirectTarget(domain: string): Promise<Project | null> {
   return withMissingSchemaAsNoMatch('getDomainRedirectTarget', async () => {
-    const redirect = await getDb()('project_domain_redirects')
-      .where({ from_domain: domain })
-      .select('project_id')
-      .first();
+    const redirect = await findLiveRedirectRow(domain);
     if (!redirect) return null;
 
     const project = await getDb()('projects')
@@ -111,7 +147,8 @@ export async function getDomainRedirectTarget(domain: string): Promise<Project |
 
 /**
  * Existence-only check for the Caddy on-demand TLS ask: true when this domain
- * is some project's pending domain (or alt) or a redirect from_domain. Mirrors
+ * is some project's pending domain (or alt) or a LIVE redirect from_domain
+ * (an old switch domain, or an extra domain Alloro has verified). Mirrors
  * the existing custom_domain check in verify-domain.ts, which also ignores
  * verification and archive state.
  */
@@ -125,10 +162,7 @@ export async function isPendingOrRedirectDomain(domain: string): Promise<boolean
       .first();
     if (pending) return true;
 
-    const redirect = await getDb()('project_domain_redirects')
-      .where({ from_domain: domain })
-      .select('id')
-      .first();
+    const redirect = await findLiveRedirectRow(domain);
     return redirect ? true : null;
   });
   return found === true;
