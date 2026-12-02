@@ -30,6 +30,7 @@ test('a site that insets its container or pads its sections gets no column of ou
   assert.equal(siteColumnCss(PAGE, SHELL_CSS, T, true), '');
   assert.equal(siteColumnCss(PAGE, `${SHELL_CSS}section{padding:100px 28px}`, T, false), '');
   assert.equal(siteColumnCss(PAGE, '.hdr{display:flex}', T, false), '', 'no header class sets a width');
+  assert.equal(siteColumnCss(PAGE, '@media (max-width:900px){.wrap{padding:0}}', T, false), '', 'a media condition is not a width');
 });
 
 test('a ported shell that keeps its CSS in @layer components still gives its column (Tester round 3, A4)', () => {
@@ -37,4 +38,12 @@ test('a ported shell that keeps its CSS in @layer components still gives its col
   assert.equal(columnRulesFor(layered, 'wrap', T), columnRulesFor(SHELL_CSS, 'wrap', T));
   assert.equal(columnRulesFor('@import url(x.css);.wrap{max-width:900px}', 'wrap', T), `${T}{max-width:900px}`, 'a statement before is not a prelude');
   assert.ok(siteColumnCss(PAGE, layered, T, false).startsWith(`${T}{max-width:1120px`));
+});
+
+test('the site column sits outside the components layer, so compiled Tailwind utilities cannot outweigh it', () => {
+  const { deriveModuleCss } = require('../dist/utils/module-look-css');
+  const col = `${T}{max-width:1120px}`;
+  const css = deriveModuleCss('@scope ([data-keystone]){.card{padding:1rem}}', { isLayeredSite: true, columnCss: col });
+  const layerEnd = css.indexOf('}}', css.indexOf('@layer components{'));
+  assert.ok(css.indexOf(col) > layerEnd, css);
 });

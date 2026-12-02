@@ -179,6 +179,7 @@ test('a filled link button keeps a readable label against the site\'s own link c
   assert.equal(rule, ':is(:where([data-alloro-module-look] .btn--primary)):is(a:link,a:visited,a){color:var(--color-on-primary)}');
   assert.equal(linkTextRule('.btn--primary', ':where(x)', 'background:red;color:white', new Set(['btn--primary'])), '', 'site styles the class');
   assert.equal(linkTextRule('.btn', ':where(x)', 'color:white', new Set()), '', 'no fill');
+  assert.equal(linkTextRule('.btn--secondary', ':where(x)', ' background: transparent; color: var(--color-primary); border-color: var(--color-primary); ', new Set()), '', 'a ghost button is no fill: the site\'s link colour stays (Alloro events thank-you)');
   assert.equal(linkTextRule('.btn', ':where(x)', 'background:red', new Set()), '', 'no text colour');
   const css = deriveModuleCss('@scope ([data-keystone]){.btn--primary{background:var(--color-primary);color:var(--color-on-primary)}}', { isLayeredSite: true, siteClasses: new Set(['wrap']) });
   assert.ok(css.includes(':is(a:link,a:visited,a){color:var(--color-on-primary)}'), css);

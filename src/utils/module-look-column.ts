@@ -10,6 +10,9 @@
  * already lines modules up (live sites, 2026-12-02): copying a column there would inset the content twice. Those
  * sites get nothing from here.
  *
+ * ⛔ UNLAYERED. module-look-css.ts places these rules outside the site's `components` layer: compiled Tailwind's
+ * `.container` width and max-width sit in `@layer utilities`, which beats anything in `components` (prod diff round 4).
+ *
  * ⛔ BOX RULES ONLY. Width, max-width, side margins, side padding and box-sizing; never display, flex, gap or colour
  * (a header wrapper is often also the header's flex row).
  *
@@ -109,7 +112,8 @@ export function siteColumnCss(html: string, siteCss: string, target: string, ins
   if (insetsContainer || SECTION_SIDE_PADDING.test(siteCss)) return '';
   for (const name of headerClasses(html)) {
     const rules = columnRulesFor(siteCss, name, target);
-    if (/(?:max-width|width):/.test(rules)) return rules;
+    // A width declaration, not a `(max-width: …)` media condition around side padding only.
+    if (/[{;](?:max-)?width:/.test(rules)) return rules;
   }
   return '';
 }

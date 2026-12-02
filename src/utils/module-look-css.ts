@@ -285,7 +285,8 @@ export function withoutShape(body: string): string {
     .join(';');
 }
 
-const FILL = /(^|;)\s*background(?:-color)?\s*:/;
+/** A real fill: a background that isn't transparent or none (a ghost button keeps the site's link colour). */
+const FILL = /(^|;)\s*background(?:-color)?\s*:\s*(?!transparent\b|none\b|initial\b|inherit\b|unset\b)[^;\s]/;
 const TEXT_COLOR = /(?:^|;)\s*(color\s*:[^;]*)/g;
 const LINK = ':is(a:link,a:visited,a)';
 
@@ -332,6 +333,7 @@ export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): st
     siteInsetsContainer: options.siteInsetsContainer || !!options.columnCss,
     siteClasses: options.siteClasses,
   };
-  const rules = `${options.isLayeredSite ? '' : PLAIN_HEADING_FACE}${rewriteRules(body.replace(COMMENT, ''), site)}${options.columnCss ?? ''}${BOOKING_CALENDAR_CAP}${root}`;
-  return `${options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${rules}}` : rules}${MEMBERS_FILL}`;
+  const rules = `${options.isLayeredSite ? '' : PLAIN_HEADING_FACE}${rewriteRules(body.replace(COMMENT, ''), site)}${BOOKING_CALENDAR_CAP}${root}`;
+  // The site's column goes after the layer, unlayered: compiled Tailwind's `.container` rules sit in `utilities`.
+  return `${options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${rules}}` : rules}${options.columnCss ?? ''}${MEMBERS_FILL}`;
 }
