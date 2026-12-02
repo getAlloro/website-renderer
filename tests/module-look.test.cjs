@@ -142,6 +142,26 @@ test('a pseudo-element sits after :where(), which takes none (the campaign meter
   assert.equal(rootTwin('.x:after'), '.x:where(:scope):after');
 });
 
+test('no pseudo-element anywhere in the derived sheet sits inside :where() (the browser drops such a rule)', () => {
+  const layer = '@scope ([data-keystone]){:scope::before{content:""}[data-campaign-bar]::before{width:var(--p)}.busy:after{content:""}' +
+    '@media (min-width:48rem){.list li::marker{color:red}.countdown>span+span::before{content:":"}}.x::first-line,.y:hover::after{color:red}}';
+  const css = deriveModuleCss(layer, { isLayeredSite: true });
+  const pseudo = /::|:(?:before|after|first-line|first-letter)\b/;
+  let found = 0;
+  for (let at = css.indexOf(':where('); at !== -1; at = css.indexOf(':where(', at + 1)) {
+    let depth = 0;
+    let end = at + 6;
+    for (; end < css.length; end += 1) {
+      if (css[end] === '(') depth += 1;
+      if (css[end] === ')' && (depth -= 1) === 0) break;
+    }
+    const inside = css.slice(at + 7, end);
+    assert.ok(!pseudo.test(inside), `pseudo-element inside :where(${inside})`);
+    found += 1;
+  }
+  assert.ok(found > 0 && /::before|::marker|:after|::first-line/.test(css), 'the fixture produced weightless pseudo-element rules');
+});
+
 test('corners stay the site\'s: no radius and no radius token', () => {
   assert.equal(withoutShape('padding:1rem;border-radius:8px;border-top-left-radius:2px;--radius-btn:0;color:red'), 'padding:1rem;color:red');
   const css = deriveModuleCss('@scope ([data-keystone]){:scope{--radius-btn:0}.btn{border-radius:var(--radius-btn);color:red}}', { isLayeredSite: false });
