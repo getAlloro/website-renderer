@@ -28,6 +28,11 @@
  *   template's side gutter on `.section` is left out: on top of the site's inset it narrowed a live event page's column
  *   by 20 px a side at 390 (Super Dave, 2026-12-03). A site that doesn't inset its container keeps the gutter (a
  *   thank-you page whose text touched the screen edge), and a site's own section padding still wins over it;
+ * - corners are the site's (Q1 a): no `border-radius` and no `--radius*` token is set;
+ * - a filled control whose class the site's CSS doesn't name gets its text colour again at a link rule's weight, so a
+ *   site's `a{color}` can't paint the label in the fill's colour;
+ * - a pseudo-element goes after `:where()`, which takes none;
+ * - the site's own column (module-look-column.ts) replaces the template's 1280 px container where the site has one;
  * - one rule of its own: the booking calendar, alone in its card on a wide screen, is capped at 30rem and left-aligned
  *   (Super Dave, 2026-12-03); once a day's times come in beside it, the card keeps its full width;
  * - a selector with one compound also gets a twin that matches the marked section itself (`.section` padding), as
@@ -42,8 +47,12 @@ export const MODULE_LOOK_ATTRIBUTE = 'data-alloro-module-look';
 /** The cascade layer a ported shell keeps the site's own stylesheet in (app: generatedShellTransform.ts). */
 export const SITE_SHELL_LAYER = 'components';
 
-/** The template's type scale: text in these classes keeps the site's own size and spacing. */
-const TYPE_SCALE_CLASSES: ReadonlySet<string> = new Set(['display', 'h1', 'h2', 'h3', 'h4', 'lead', 'body', 'small', 'eyebrow']);
+/**
+ * The template's text sizes: text in these classes keeps the site's own size and spacing. Headings (`.display`,
+ * `.h1`–`.h4`) stay in: weightless, they only reach a heading the site's own `h1`/`h2` rules don't (a site that styles
+ * headings by its own class showed module headings as 16 px body text, Tester 2026-12-03).
+ */
+const TYPE_SCALE_CLASSES: ReadonlySet<string> = new Set(['lead', 'body', 'small', 'eyebrow']);
 
 /** A selector that only reaches a template or saved block's root. */
 const BLOCK_ROOT_ONLY = /data-alloro-(?:template|saved)-block/;
@@ -109,12 +118,11 @@ export function isTypeScaleSelector(selector: string): boolean {
 /** The root twin of a one-compound selector (`.section` → `.section:where(:scope)`), else null. Weightless. */
 export function rootTwin(selector: string): string | null {
   if (/^(?:html\b|:scope)/.test(selector) || splitTopLevel(selector, (ch) => COMBINATOR.has(ch)).length > 1) return null;
-  const pseudo = selector.indexOf('::');
-  const at = pseudo === -1 ? selector.length : pseudo;
-  return `${selector.slice(0, at)}${ROOT_TEST}${selector.slice(at)}`;
+  const [base, pseudo] = splitPseudoElement(selector);
+  return `${base}${ROOT_TEST}${pseudo}`;
 }
 
-const MARK = `[${MODULE_LOOK_ATTRIBUTE}]`;
+export const MARK = `[${MODULE_LOOK_ATTRIBUTE}]`;
 
 /**
  * The selector tied to a marked section without `@scope`: `:scope` becomes the mark, and anything else must sit inside
@@ -125,6 +133,20 @@ export function anchored(selector: string): string {
   return selector.includes(':scope') ? selector.replace(/:scope\b/g, MARK) : `${MARK} ${selector}`;
 }
 
+const PSEUDO_ELEMENT = /(::[\w-]+(?:\([^)]*\))?|:(?:before|after|first-line|first-letter))$/;
+
+/** A selector split into what may go inside `:where()` and its trailing pseudo-element ("" when none). */
+export function splitPseudoElement(selector: string): [string, string] {
+  const match = PSEUDO_ELEMENT.exec(selector);
+  return match ? [selector.slice(0, match.index), match[1]] : [selector, ''];
+}
+
+/** `:where(selector)` with any pseudo-element after it: `:where()` takes no pseudo-element (the meter fill, 2026-12-03). */
+function weightless(selector: string): string {
+  const [base, pseudo] = splitPseudoElement(anchored(selector));
+  return `:where(${base})${pseudo}`;
+}
+
 /** One selector list, rewritten for a marked module section; "" when nothing in it can match there. */
 export function rewriteSelectorList(list: string): string {
   const selectors = splitTopLevel(list, (ch) => ch === ',')
@@ -132,7 +154,7 @@ export function rewriteSelectorList(list: string): string {
     .filter((selector) => selector && !BLOCK_ROOT_ONLY.test(selector) && !isTypeScaleSelector(selector))
     .map((selector) => selector.replace(TEMPLATE_ANCESTOR, ':scope'));
   const twins = selectors.map(rootTwin).filter((twin): twin is string => twin !== null);
-  return [...selectors, ...twins].map((selector) => `:where(${anchored(selector)})`).join(',');
+  return [...selectors, ...twins].map(weightless).join(',');
 }
 
 /** Template palette colours and fonts, and what each becomes when the site's tokens don't name it. */
@@ -179,7 +201,13 @@ export const BOOKING_CALENDAR_CAP =
   `:where(${MARK} [data-booking-body] .card:not(:has(> [data-booking-times]:not([hidden])))){max-width:30rem}`;
 
 /** Rewrites every style rule in a block of rules, at any depth inside @media / @supports / @container. */
-export function rewriteRules(css: string, siteProperties?: ReadonlySet<string>, siteInsetsContainer = false): string {
+export interface SiteFacts {
+  siteProperties?: ReadonlySet<string>;
+  siteInsetsContainer?: boolean;
+  siteClasses?: ReadonlySet<string>;
+}
+
+export function rewriteRules(css: string, site: SiteFacts = {}): string {
   let out = '';
   let cursor = 0;
   while (cursor < css.length) {
@@ -190,14 +218,14 @@ export function rewriteRules(css: string, siteProperties?: ReadonlySet<string>, 
     const prelude = css.slice(cursor, open);
     const body = css.slice(open + 1, end - 1);
     if (GROUPING_AT_RULE.test(prelude)) {
-      out += `${prelude.trim()}{${rewriteRules(body, siteProperties, siteInsetsContainer)}}`;
+      out += `${prelude.trim()}{${rewriteRules(body, site)}}`;
     } else if (/^\s*@/.test(prelude)) {
       out += css.slice(cursor, end).trim();
     } else if (!isBaseRule(prelude, body)) {
       const selectors = rewriteSelectorList(prelude);
-      const own = withoutProperties(body, siteProperties);
-      const kept = siteInsetsContainer ? withoutSectionGutter(prelude, own) : own;
-      if (selectors && kept.trim()) out += `${selectors}{${kept}}`;
+      const own = withoutShape(withoutProperties(body, site.siteProperties));
+      const kept = site.siteInsetsContainer ? withoutSectionGutter(prelude, own) : own;
+      if (selectors && kept.trim()) out += `${selectors}{${kept}}${linkTextRule(prelude, selectors, kept, site.siteClasses ?? new Set())}`;
     }
     cursor = end;
   }
@@ -223,6 +251,56 @@ export interface ModuleCssOptions {
   siteProperties?: ReadonlySet<string>;
   /** The site's own CSS insets `.container`: the template's side gutter on `.section` is left out. */
   siteInsetsContainer?: boolean;
+  /** Classes the site's own CSS names: a filled control with one of them keeps the site's text colour. */
+  siteClasses?: ReadonlySet<string>;
+  /** The site's own column, already written onto the module's `.container` (module-look-column.ts). */
+  columnCss?: string;
+}
+
+/**
+ * The Members sign-in button fills with the site primary. Unlayered and weighted, because the Members floor is
+ * unlayered (members-default-style.ts); written only here, so a page without the mark keeps the floor's outline.
+ */
+export const MEMBERS_FILL =
+  `${MARK} button.alloro-members-button{color:var(--color-on-primary,inherit);background:var(--color-primary,transparent);border-color:var(--color-primary,currentColor)}` +
+  `${MARK} .alloro-members-button:hover{background-color:var(--color-primary,transparent);background-image:linear-gradient(color-mix(in srgb,currentColor 7%,transparent),color-mix(in srgb,currentColor 7%,transparent))}`;
+
+/** Corners are the site's (Q1 a: shape comes later): no radius, and no radius token that a runtime would read. */
+const SHAPE_DECLARATION = /^(?:border(?:-[a-z]+)*-radius|--radius[\w-]*)$/;
+
+/** A rule body without its corner declarations. */
+export function withoutShape(body: string): string {
+  return splitTopLevel(body, (ch) => ch === ';')
+    .filter((declaration) => {
+      const colon = declaration.indexOf(':');
+      return colon === -1 || !SHAPE_DECLARATION.test(declaration.slice(0, colon).trim());
+    })
+    .join(';');
+}
+
+const FILL = /(^|;)\s*background(?:-color)?\s*:/;
+const TEXT_COLOR = /(?:^|;)\s*(color\s*:[^;]*)/g;
+const LINK = ':is(a:link,a:visited,a)';
+
+/** The classes of a selector's element (its last compound). */
+function subjectClasses(selector: string): string[] {
+  const compounds = splitTopLevel(selector, (ch) => COMBINATOR.has(ch)).map((part) => part.trim()).filter(Boolean);
+  return [...(compounds[compounds.length - 1] ?? '').matchAll(/\.([\w-]+)/g)].map((match) => match[1]);
+}
+
+/**
+ * For a filled control the site doesn't style by class, its text colour again at the weight of a link rule (0,1,1).
+ * A site's own `a{color}` beat the weightless text colour but not the fill, so link buttons read 1.0:1 (Tester,
+ * 2026-12-03). "" when the rule isn't a fill with text, or the site's own CSS names the control's class.
+ */
+export function linkTextRule(prelude: string, rewritten: string, body: string, siteClasses: ReadonlySet<string>): string {
+  if (!FILL.test(body)) return '';
+  const colors = [...body.matchAll(TEXT_COLOR)].map((match) => match[1].trim());
+  if (colors.length === 0) return '';
+  const selectors = splitTopLevel(prelude, (ch) => ch === ',').map((selector) => selector.trim()).filter(Boolean);
+  if (selectors.some((selector) => subjectClasses(selector).some((name) => siteClasses.has(name)))) return '';
+  const list = splitTopLevel(rewritten, (ch) => ch === ',').filter((selector) => !splitPseudoElement(selector)[1]);
+  return list.length ? `:is(${list.join(',')})${LINK}{${colors.join(';')}}` : '';
 }
 
 /** A rule body without the declarations of the given custom properties. */
@@ -240,8 +318,13 @@ export function withoutProperties(body: string, names: ReadonlySet<string> | und
 export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): string | null {
   const body = layerScopeBody(layerCss);
   if (body === null) return null;
-  const rootDeclarations = withoutProperties(options.rootDeclarations ?? '', options.siteProperties);
+  const rootDeclarations = withoutShape(withoutProperties(options.rootDeclarations ?? '', options.siteProperties));
   const root = rootDeclarations.trim() ? `:where(${MARK}){${rootDeclarations}}` : '';
-  const rules = `${rewriteRules(body.replace(COMMENT, ''), options.siteProperties, options.siteInsetsContainer)}${BOOKING_CALENDAR_CAP}${root}`;
-  return options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${rules}}` : rules;
+  const site: SiteFacts = {
+    siteProperties: options.siteProperties,
+    siteInsetsContainer: options.siteInsetsContainer || !!options.columnCss,
+    siteClasses: options.siteClasses,
+  };
+  const rules = `${rewriteRules(body.replace(COMMENT, ''), site)}${options.columnCss ?? ''}${BOOKING_CALENDAR_CAP}${root}`;
+  return `${options.isLayeredSite ? `@layer ${SITE_SHELL_LAYER}{${rules}}` : rules}${MEMBERS_FILL}`;
 }

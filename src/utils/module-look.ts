@@ -13,7 +13,8 @@
  * ⛔ A SITE THAT ALREADY STYLES A MODULE KEEPS IT. Three live sites patch their own store pages in their own CSS
  * (`[data-section-kind="store"] [data-store-product].card{…}`, 2026-12-02). Gap-filling around such a patch broke it
  * (a template card padding the site's flush product tiles), so a section whose kind (or root class) the site's own
- * stylesheets already name is not marked at all. Linked stylesheets can't be read at serve time and don't count.
+ * stylesheets already name is not marked at all; so is any Store page of a site that patches the Store section by its
+ * own attributes (`[data-store]`). Linked stylesheets can't be read at serve time and don't count.
  *
  * ⛔ THE SITE'S OWN VARIABLES WIN. Template tokens share names with sites' own (`--fs-h2` on a live site): set on the
  * section, they shrank the site's own headings there (52 → 35 px, 2026-12-02). The sheet sets no custom property the
@@ -30,7 +31,8 @@
  */
 
 import { createHash } from 'crypto';
-import { deriveModuleCss, MODULE_LOOK_ATTRIBUTE, neutralTokenCss } from './module-look-css';
+import { siteColumnCss } from './module-look-column';
+import { deriveModuleCss, MARK, MODULE_LOOK_ATTRIBUTE, neutralTokenCss } from './module-look-css';
 import { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations } from './readable-on-primary';
 
 /**
@@ -62,10 +64,18 @@ const STYLE_BLOCK = /<style\b([^>]*)>([\s\S]*?)<\/style>/gi;
 const OWN_STYLE = /\bdata-(?:keystone-layer|alloro-members-default|alloro-module-look)\b/i;
 const KIND_SELECTOR = /\[\s*data-section-kind\s*([~|^$*]?)=\s*["']?([a-z0-9-]+)["']?\s*(?:i\s*)?\]/gi;
 const ROOT_CLASS_SELECTOR = /\.(alloro-members|alloro-courses)(?![\w-])/g;
+/**
+ * The Store section's own attributes (app: storeSection.ts). A site that patches its shop by them
+ * (`section[data-store] .h2`, `[data-store-products] article.card h3`, a live site 2026-12-03) styles the whole Store
+ * family. Not `[data-store-header-cart]`: that is the header cart, not the section.
+ */
+const STORE_ATTRIBUTE_SELECTOR = /\[\s*data-store(?:-products?)?\s*[\]~|^$*=]/;
 /** Compiled Tailwind: its `.container` is the utility (width + max-width, no inset), not the site's own. */
 const GENERATED_STYLE = /\bdata-tailwind-compiled\b/i;
 /** A rule on `.container` (alone or as the last compound) that insets it: side padding, or a width narrower than the page. */
 const CONTAINER_INSET = /(?:^|[\s,>}])\.container\s*(?:,[^{}]*)?\{[^{}]*(?:padding(?:-inline|-left|-right)?\s*:|(?:^|[\s;{])width\s*:\s*(?:min|calc|clamp)\()/;
+/** A class name in a selector (`.btn--primary`); a number like `.5rem` doesn't start with a letter. */
+const CLASS_NAME = /\.(-?[A-Za-z_][\w-]*)/g;
 /** A custom property being set (`--fs-h2:`), not read (`var(--fs-h2)`). */
 const CUSTOM_PROPERTY_SET = /(?<![\w(,-])(--[A-Za-z0-9_-]+)\s*:/g;
 
@@ -93,18 +103,29 @@ export interface SiteStyles {
   customProperties: ReadonlySet<string>;
   /** The site's own CSS insets `.container` (padding or a narrowed width), so the section needs no side gutter of ours. */
   insetsContainer: boolean;
+  /** Every class the site's CSS names (a filled control with one of them keeps the site's own text colour). */
+  classes: ReadonlySet<string>;
+  /** The site's own hand-written CSS (no compiled utilities), where its column is looked for. */
+  ownCss: string;
 }
 
 export function readSiteStyles(html: string): SiteStyles {
   const kinds: KindTest[] = [];
   const roots = new Set<string>();
   const customProperties = new Set<string>();
+  const classes = new Set<string>();
   let insetsContainer = false;
+  let ownCss = '';
   for (const [, attrs, css] of html.matchAll(STYLE_BLOCK)) {
     if (OWN_STYLE.test(attrs)) continue;
-    if (!insetsContainer && !GENERATED_STYLE.test(attrs)) insetsContainer = CONTAINER_INSET.test(css);
+    for (const [, name] of css.matchAll(CLASS_NAME)) classes.add(name);
+    if (!GENERATED_STYLE.test(attrs)) {
+      ownCss += css;
+      if (!insetsContainer) insetsContainer = CONTAINER_INSET.test(css);
+    }
     for (const [, op, value] of css.matchAll(KIND_SELECTOR)) kinds.push({ op, value: value.toLowerCase() });
     for (const [, name] of css.matchAll(ROOT_CLASS_SELECTOR)) roots.add(name);
+    if (STORE_ATTRIBUTE_SELECTOR.test(css)) kinds.push({ op: '^', value: 'store' });
     for (const [, name] of css.matchAll(CUSTOM_PROPERTY_SET)) customProperties.add(name);
   }
   const styles = (tag: string): boolean => {
@@ -113,7 +134,7 @@ export function readSiteStyles(html: string): SiteStyles {
     const classes = CLASS_LIST.exec(tag)?.[1].split(/\s+/) ?? [];
     return classes.some((name) => roots.has(name));
   };
-  return { styles, customProperties, insetsContainer };
+  return { styles, customProperties, insetsContainer, classes, ownCss };
 }
 
 /** True for the opening tag of a section a module publisher wrote. */
@@ -142,10 +163,10 @@ export function markModuleSections(html: string, site: SiteStyles = readSiteStyl
  * The derived CSS for one layer and the custom properties the site sets, memoized by the layer's content hash (the CSS
  * text when it has none).
  */
-function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean, site: SiteStyles): string | null {
-  const names = [...site.customProperties].sort().join(',');
+function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean, site: SiteStyles, columnCss: string): string | null {
+  const facts = [[...site.customProperties].sort().join(','), [...site.classes].sort().join(','), columnCss].join('|');
   const shape = `${isLayeredSite ? 'L' : 'U'}${site.insetsContainer ? 'I' : 'G'}`;
-  const key = `${shape}:${CONTENT_HASH.exec(layerTag)?.[1] ?? layerCss}:${createHash('sha1').update(names).digest('hex')}`;
+  const key = `${shape}:${CONTENT_HASH.exec(layerTag)?.[1] ?? layerCss}:${createHash('sha1').update(facts).digest('hex')}`;
   if (derivedCache.has(key)) return derivedCache.get(key) ?? null;
   const onPrimary = readableOnPrimary(siteColorsFromLayer(layerCss));
   const css = deriveModuleCss(layerCss, {
@@ -153,6 +174,8 @@ function moduleCssFor(layerCss: string, layerTag: string, isLayeredSite: boolean
     rootDeclarations: neutralTokenCss(siteTokenDeclarations(layerCss)) + (onPrimary ? `--color-on-primary:${onPrimary};` : ''),
     siteProperties: site.customProperties,
     siteInsetsContainer: site.insetsContainer,
+    siteClasses: site.classes,
+    columnCss,
   });
   if (derivedCache.size >= DERIVED_CACHE_LIMIT) derivedCache.clear();
   derivedCache.set(key, css);
@@ -177,7 +200,8 @@ export function withModuleLook(html: string): string {
     const site = readSiteStyles(html);
     const marked = markModuleSections(html, site);
     if (marked === null) return html;
-    const css = moduleCssFor(layer[1], layerTag, SITE_SHELL_STYLE.test(html), site);
+    const columnCss = siteColumnCss(html, site.ownCss, `:where(${MARK} .container)`, site.insetsContainer);
+    const css = moduleCssFor(layer[1], layerTag, SITE_SHELL_STYLE.test(html), site, columnCss);
     if (!css) return html;
     const at = marked.indexOf(layer[0]) + layer[0].length;
     return `${marked.slice(0, at)}<style ${MODULE_LOOK_ATTRIBUTE}>${css}</style>${marked.slice(at)}`;

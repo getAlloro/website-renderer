@@ -5,7 +5,7 @@ const { test } = require('node:test');
 // Pure: no database, Redis or app. Fixtures are synthetic copies of the Keystone layer's shape (1.3.0).
 
 const { withModuleLook, markModuleSections, isModuleSectionTag, readSiteStyles } = require('../dist/utils/module-look');
-const { deriveModuleCss, rewriteSelectorList, blockEnd, rootTwin, neutralTokenCss, isTypeScaleSelector, withoutSectionGutter, BOOKING_CALENDAR_CAP } = require('../dist/utils/module-look-css');
+const { deriveModuleCss, linkTextRule, splitPseudoElement, withoutShape, MEMBERS_FILL, rewriteSelectorList, blockEnd, rootTwin, neutralTokenCss, isTypeScaleSelector, withoutSectionGutter, BOOKING_CALENDAR_CAP } = require('../dist/utils/module-look-css');
 const { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations, contrastRatio, parseColor } = require('../dist/utils/readable-on-primary');
 
 // The app's siteTokenCss writes `--color-primary-soft:color-mix(…)`; the template defaults spell it `rgba(…)`.
@@ -24,7 +24,7 @@ const LAYER_CSS = (tokens = TOKENS('#152f3d')) => [
   '.section .btn { min-height: 44px; }',
   '/* a comment { with braces } */',
   '.choice:has(input:checked) { border-color: var(--color-primary); }',
-  '@media (min-width: 48rem) { .md\\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .h2 { font-size: 3rem; } }',
+  '@media (min-width: 48rem) { .md\\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .small { font-size: 3rem; } }',
   '@keyframes spin { to { transform: rotate(360deg); } }',
   '.grid{display:grid}',
   ':scope{color:var(--color-ink);font-family:var(--font-body)}',
@@ -94,15 +94,19 @@ test('the site\'s kind tests read like CSS: prefix, exact, members root; Alloro\
   assert.ok(!styled('.alloro-members-account{}')('<section class="alloro-members">'));
   assert.ok(!styled('.alloro-members .btn{}', ' data-alloro-members-default')('<section class="alloro-members">'));
   assert.ok(!styled('[data-section-kind="store"]{}', ' data-keystone-layer="1.3.0"')('<section data-section-kind="store">'));
+  assert.ok(styled('section[data-store] .h2{}')('<section data-section-kind="store">'), 'the Store section by its own attribute');
+  assert.ok(styled('[data-store-products] article.card h3{}')('<section data-section-kind="store-thank-you">'));
+  assert.ok(!styled('[data-store-header-cart] .h4{}')('<section data-section-kind="store">'), 'the header cart is not the section');
+  assert.ok(!styled('section[data-store] .h2{}')('<section data-section-kind="booking">'));
 });
 
 test('the module sheet never sets a custom property the site\'s own CSS sets', () => {
-  const site = readSiteStyles('<style>:root{--fs-h2: 3rem; --radius:2px}.x{width:var(--w)}</style><style data-keystone-layer="1">:root{--fs-h4:1px}</style>');
-  assert.deepEqual([...site.customProperties].sort(), ['--fs-h2', '--radius']);
-  const layer = '@scope ([data-keystone]){:scope{--fs-h2:2rem;--fs-h4:1.3rem;--radius:8px}.card{padding:1rem;border-radius:var(--radius)}}';
-  const css = deriveModuleCss(layer, { isLayeredSite: false, rootDeclarations: '--radius:4px;--color-ink:initial;', siteProperties: site.customProperties });
-  assert.ok(!css.includes('--fs-h2:') && !css.includes('--radius:'), css);
-  assert.ok(css.includes('--fs-h4:1.3rem') && css.includes('border-radius:var(--radius)') && css.includes('--color-ink:initial'), css);
+  const site = readSiteStyles('<style>:root{--fs-h2: 3rem; --gap:2px}.x{width:var(--w)}</style><style data-keystone-layer="1">:root{--fs-h4:1px}</style>');
+  assert.deepEqual([...site.customProperties].sort(), ['--fs-h2', '--gap']);
+  const layer = '@scope ([data-keystone]){:scope{--fs-h2:2rem;--fs-h4:1.3rem;--gap:8px}.card{padding:1rem;margin:var(--gap)}}';
+  const css = deriveModuleCss(layer, { isLayeredSite: false, rootDeclarations: '--gap:4px;--color-ink:initial;', siteProperties: site.customProperties });
+  assert.ok(!css.includes('--fs-h2:') && !css.includes('--gap:'), css);
+  assert.ok(css.includes('--fs-h4:1.3rem') && css.includes('margin:var(--gap)') && css.includes('--color-ink:initial'), css);
 });
 
 test('a site that insets its own container gets no side gutter on the section; other sites keep it', () => {
@@ -129,6 +133,39 @@ test('the booking calendar alone in its wide card is capped at 30rem; with times
   assert.ok(BOOKING_CALENDAR_CAP.endsWith('{max-width:30rem}'));
 });
 
+test('a pseudo-element sits after :where(), which takes none (the campaign meter fill)', () => {
+  assert.deepEqual(splitPseudoElement('.bar::before'), ['.bar', '::before']);
+  assert.deepEqual(splitPseudoElement('.x:after'), ['.x', ':after']);
+  assert.deepEqual(splitPseudoElement('.x:hover'), ['.x:hover', '']);
+  assert.equal(rewriteSelectorList('[data-campaign-bar]::before'),
+    ':where([data-alloro-module-look] [data-campaign-bar])::before,:where([data-campaign-bar]:where([data-alloro-module-look]))::before');
+  assert.equal(rootTwin('.x:after'), '.x:where(:scope):after');
+});
+
+test('corners stay the site\'s: no radius and no radius token', () => {
+  assert.equal(withoutShape('padding:1rem;border-radius:8px;border-top-left-radius:2px;--radius-btn:0;color:red'), 'padding:1rem;color:red');
+  const css = deriveModuleCss('@scope ([data-keystone]){:scope{--radius-btn:0}.btn{border-radius:var(--radius-btn);color:red}}', { isLayeredSite: false });
+  assert.ok(!/radius/.test(css.replace(MEMBERS_FILL, '')), css);
+});
+
+test('a filled link button keeps a readable label against the site\'s own link colour, unless the site styles that class', () => {
+  const rule = linkTextRule('.btn--primary', ':where([data-alloro-module-look] .btn--primary)', 'background:var(--color-primary);color:var(--color-on-primary)', new Set());
+  assert.equal(rule, ':is(:where([data-alloro-module-look] .btn--primary)):is(a:link,a:visited,a){color:var(--color-on-primary)}');
+  assert.equal(linkTextRule('.btn--primary', ':where(x)', 'background:red;color:white', new Set(['btn--primary'])), '', 'site styles the class');
+  assert.equal(linkTextRule('.btn', ':where(x)', 'color:white', new Set()), '', 'no fill');
+  assert.equal(linkTextRule('.btn', ':where(x)', 'background:red', new Set()), '', 'no text colour');
+  const css = deriveModuleCss('@scope ([data-keystone]){.btn--primary{background:var(--color-primary);color:var(--color-on-primary)}}', { isLayeredSite: true, siteClasses: new Set(['wrap']) });
+  assert.ok(css.includes(':is(a:link,a:visited,a){color:var(--color-on-primary)}'), css);
+});
+
+test('the Members button fill lives only in the module sheet, unlayered, so unmarked pages keep the floor outline', () => {
+  const css = deriveModuleCss(LAYER_CSS(), { isLayeredSite: true });
+  assert.ok(css.endsWith(MEMBERS_FILL));
+  assert.ok(MEMBERS_FILL.startsWith('[data-alloro-module-look] button.alloro-members-button{'));
+  const { getMembersDefaultStyle } = require('../dist/utils/members-default-style');
+  assert.ok(getMembersDefaultStyle().includes('color:inherit;background:transparent;border:1.5px solid currentColor'));
+});
+
 test('unbalanced layer CSS leaves the page unchanged', () => {
   const html = page({ head: LAYER('@scope ([data-keystone]){ .btn { color: red; ') });
   assert.equal(withModuleLook(html), html);
@@ -150,7 +187,7 @@ test('every rule weighs nothing, so any site rule wins and the layer only fills 
   const css = deriveModuleCss(LAYER_CSS(), { isLayeredSite: false });
   assert.ok(css.includes(':where([data-alloro-module-look] .section),:where(.section:where([data-alloro-module-look])){ padding-block: 6.5rem; }'), 'the marked section itself gets the floor');
   assert.ok(css.includes(':where([data-alloro-module-look] .container){'), 'the marked section stands in for .site-v2');
-  assert.ok(!/\.h[1-4]|\.display|\.lead\b/.test(css), 'the template type scale is left out: module text keeps the site\'s sizes');
+  assert.ok(!/\.lead\b|\.small\b/.test(css), 'the template text sizes are left out: module text keeps the site\'s sizes');
   assert.ok(!css.includes('.eyebrow'));
   assert.ok(css.includes(':where([data-alloro-module-look] .btn--primary),:where(.btn--primary:where([data-alloro-module-look])){ background: var(--color-primary)'));
   assert.ok(css.includes(':where([data-alloro-module-look] .section .btn){'));
@@ -163,19 +200,22 @@ test('every rule weighs nothing, so any site rule wins and the layer only fills 
   assert.ok(!css.includes('comment'), 'comments dropped');
   assert.ok(!css.includes('font-family:var(--font-body)}'), 'the base rule is dropped, so text inherits the site body');
   assert.ok(css.includes('--color-primary:#152f3d'), 'the site tokens stay');
-  const selectors = css.replace(/@media[^{]*\{/g, '').match(/(?:^|})([^{}@]+)\{/g) || [];
+  // Two weighted exceptions, by design: a filled link's label at a link rule's weight, and the unlayered Members fill.
+  const selectors = css.replace(MEMBERS_FILL, '').replace(/@media[^{]*\{/g, '').match(/(?:^|})([^{}@]+)\{/g) || [];
   for (const rule of selectors) {
     const list = rule.replace(/^}/, '').replace(/\{$/, '');
     if (list.startsWith('@scope') || /^\s*(to|from|\d+%)\s*$/.test(list)) continue;
+    if (/^:is\(:where\(.*\):is\(a:link,a:visited,a\)$/.test(list)) continue;
     for (const selector of list.split(/,(?![^(]*\))/)) assert.ok(selector.trim().startsWith(':where('), `weightless: ${selector}`);
   }
 });
 
 test('selector helpers', () => {
-  assert.equal(rewriteSelectorList('a, .x:is(.a, .b) .h3'), ':where([data-alloro-module-look] a),:where(a:where([data-alloro-module-look]))');
-  assert.ok(isTypeScaleSelector('.h2'));
+  assert.equal(rewriteSelectorList('a, .x:is(.a, .b) .small'), ':where([data-alloro-module-look] a),:where(a:where([data-alloro-module-look]))');
+  assert.ok(isTypeScaleSelector('.small'));
+  assert.ok(!isTypeScaleSelector('.h2'), 'headings stay');
   assert.ok(isTypeScaleSelector('.section--brand .eyebrow'));
-  assert.ok(!isTypeScaleSelector('.h2 .btn'));
+  assert.ok(!isTypeScaleSelector('.small .btn'));
   assert.ok(!isTypeScaleSelector('.btn--primary'));
   assert.ok(!isTypeScaleSelector('.heading-x'));
   assert.equal(rewriteSelectorList(':scope:where([data-alloro-saved-block]) .container'), '');
@@ -227,7 +267,7 @@ test('the template\'s own colours and fonts never show: whatever the site doesn\
 test('a failing primary gets readable text on marked sections only', () => {
   const html = page({ head: SHELL + LAYER(LAYER_CSS(TOKENS('#0084D5', '#FFFFFF', '--color-paper:#FBF8F3;--color-ink:#292724;'))) });
   const out = withModuleLook(html);
-  assert.ok(out.includes('--color-on-primary:#000000;}}</style>'));
+  assert.ok(out.includes('--color-on-primary:#000000;}}'));
   const passing = withModuleLook(page());
   assert.ok(!passing.includes('--color-on-primary:#000000;'));
 });
