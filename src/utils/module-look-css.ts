@@ -12,6 +12,9 @@
  * text, scoped to the module marker on the section itself:
  * - in the site's own `components` layer when the page has a ported shell, unlayered otherwise, so it competes with
  *   the site's CSS on specificity instead of overriding all of it;
+ * - the template's type scale is left out: a rule whose element is `.display`, `.h1`–`.h4`, `.lead`, `.body`, `.small` or
+ *   `.eyebrow` is dropped, so module text keeps the site's own sizes and spacing (the template's `.small` shrank a live
+ *   shop's descriptions, 2026-12-02);
  * - EVERY selector is wrapped in `:where()`, so it weighs nothing: any site rule that reaches the element wins, even a
  *   bare `button {…}`, and the layer's value only fills what the site leaves unset (the booking chips that showed as
  *   browser-default buttons, the donation choices, the campaign meter). A scoped rule would otherwise beat an
@@ -31,6 +34,9 @@ export const MODULE_LOOK_ATTRIBUTE = 'data-alloro-module-look';
 
 /** The cascade layer a ported shell keeps the site's own stylesheet in (app: generatedShellTransform.ts). */
 export const SITE_SHELL_LAYER = 'components';
+
+/** The template's type scale: text in these classes keeps the site's own size and spacing. */
+const TYPE_SCALE_CLASSES: ReadonlySet<string> = new Set(['display', 'h1', 'h2', 'h3', 'h4', 'lead', 'body', 'small', 'eyebrow']);
 
 /** A selector that only reaches a template or saved block's root. */
 const BLOCK_ROOT_ONLY = /data-alloro-(?:template|saved)-block/;
@@ -86,6 +92,13 @@ function splitTopLevel(text: string, isSeparator: (ch: string) => boolean): stri
   return parts;
 }
 
+/** True when the selector's element (its last compound) starts with a type-scale class (`.h2`, `.section .small`). */
+export function isTypeScaleSelector(selector: string): boolean {
+  const compounds = splitTopLevel(selector, (ch) => COMBINATOR.has(ch)).map((part) => part.trim()).filter(Boolean);
+  const subject = /^\.([A-Za-z0-9_-]+)/.exec(compounds[compounds.length - 1] ?? '');
+  return !!subject && TYPE_SCALE_CLASSES.has(subject[1]);
+}
+
 /** The root twin of a one-compound selector (`.section` → `.section:where(:scope)`), else null. Weightless. */
 export function rootTwin(selector: string): string | null {
   if (/^(?:html\b|:scope)/.test(selector) || splitTopLevel(selector, (ch) => COMBINATOR.has(ch)).length > 1) return null;
@@ -98,7 +111,7 @@ export function rootTwin(selector: string): string | null {
 export function rewriteSelectorList(list: string): string {
   const selectors = splitTopLevel(list, (ch) => ch === ',')
     .map((selector) => selector.trim().replace(/\s+/g, ' '))
-    .filter((selector) => selector && !BLOCK_ROOT_ONLY.test(selector))
+    .filter((selector) => selector && !BLOCK_ROOT_ONLY.test(selector) && !isTypeScaleSelector(selector))
     .map((selector) => selector.replace(TEMPLATE_ANCESTOR, ':scope'));
   const twins = selectors.map(rootTwin).filter((twin): twin is string => twin !== null);
   return [...selectors, ...twins].map((selector) => `:where(${selector})`).join(',');
