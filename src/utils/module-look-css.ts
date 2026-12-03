@@ -31,6 +31,9 @@
  * - corners are the site's (Q1 a): no `border-radius` and no `--radius*` token is set;
  * - a filled control whose class the site's CSS doesn't name gets its text colour again at a link rule's weight, so a
  *   site's `a{color}` can't paint the label in the fill's colour;
+ * - on a ported shell, an outline link button (an `a` reached by a rule with no fill that sets a text and a border
+ *   colour) draws its border from its own text colour, at a bare link's weight: the site's `a{color}` keeps the label,
+ *   and the edge follows it instead of the button colour (one colour, matching the site's links; Super Dave, 2026-12-03);
  * - a pseudo-element goes after `:where()`, which takes none;
  * - the site's own column (module-look-column.ts) replaces the template's 1280 px container where the site has one;
  * - one rule of its own: the booking calendar, alone in its card on a wide screen, is capped at 30rem and left-aligned
@@ -209,6 +212,8 @@ export const PLAIN_HEADING_FACE = `:where(${MARK} :is(h1,h2,h3)){font-family:var
 
 /** Rewrites every style rule in a block of rules, at any depth inside @media / @supports / @container. */
 export interface SiteFacts {
+  /** The site's stylesheet sits in the shell's cascade layer (a ported shell). */
+  isLayeredSite?: boolean;
   siteProperties?: ReadonlySet<string>;
   siteInsetsContainer?: boolean;
   siteClasses?: ReadonlySet<string>;
@@ -232,7 +237,10 @@ export function rewriteRules(css: string, site: SiteFacts = {}): string {
       const selectors = rewriteSelectorList(prelude);
       const own = withoutShape(withoutProperties(body, site.siteProperties));
       const kept = site.siteInsetsContainer ? withoutSectionGutter(prelude, own) : own;
-      if (selectors && kept.trim()) out += `${selectors}{${kept}}${linkTextRule(prelude, selectors, kept, site.siteClasses ?? new Set())}`;
+      if (selectors && kept.trim()) {
+        const outline = site.isLayeredSite ? outlineLinkBorderRule(selectors, kept) : '';
+        out += `${selectors}{${kept}}${linkTextRule(prelude, selectors, kept, site.siteClasses ?? new Set())}${outline}`;
+      }
     }
     cursor = end;
   }
@@ -311,6 +319,25 @@ export function linkTextRule(prelude: string, rewritten: string, body: string, s
   return list.length ? `:is(${list.join(',')})${LINK}{${colors.join(';')}}` : '';
 }
 
+const BORDER_COLOR = /(?:^|;)\s*border-color\s*:\s*([^;]*)/;
+
+/**
+ * On a ported shell, the border of an outline link button from its own text colour: `:is(…):is(a){border-color:
+ * currentColor}`, right after its rule. The site's `a{color}` keeps the label (the rule's text colour weighs nothing),
+ * and the edge used to take the button colour: a blue label in a teal edge (Tester, 2026-12-03). It weighs what a bare
+ * `a` does (0,0,1): enough to beat a module runtime's own weightless fallback, which is added later and draws the edge
+ * in the button colour again (events/look.ts `:where([data-events] .btn){border:1px solid var(--ev-btn)}`), while any
+ * site rule that names the button by class still wins. "" for a fill, a rule without both colours, or a border
+ * already drawn from the text.
+ */
+export function outlineLinkBorderRule(rewritten: string, body: string): string {
+  if (FILL.test(body) || !/(?:^|;)\s*color\s*:/.test(body)) return '';
+  const border = BORDER_COLOR.exec(body);
+  if (!border || /^(?:currentcolor|transparent|inherit|initial|unset)\b/i.test(border[1].trim())) return '';
+  const list = splitTopLevel(rewritten, (ch) => ch === ',').filter((selector) => !splitPseudoElement(selector)[1]);
+  return list.length ? `:is(${list.join(',')}):is(a){border-color:currentColor}` : '';
+}
+
 /** A rule body without the declarations of the given custom properties. */
 export function withoutProperties(body: string, names: ReadonlySet<string> | undefined): string {
   if (!names || names.size === 0) return body;
@@ -329,6 +356,7 @@ export function deriveModuleCss(layerCss: string, options: ModuleCssOptions): st
   const rootDeclarations = withoutShape(withoutProperties(options.rootDeclarations ?? '', options.siteProperties));
   const root = rootDeclarations.trim() ? `:where(${MARK}){${rootDeclarations}}` : '';
   const site: SiteFacts = {
+    isLayeredSite: options.isLayeredSite,
     siteProperties: options.siteProperties,
     siteInsetsContainer: options.siteInsetsContainer || !!options.columnCss,
     siteClasses: options.siteClasses,
