@@ -5,7 +5,7 @@ const { test } = require('node:test');
 // Pure: no database, Redis or app. Fixtures are synthetic copies of the Keystone layer's shape (1.3.0).
 
 const { withModuleLook, markModuleSections, isModuleSectionTag, readSiteStyles } = require('../dist/utils/module-look');
-const { deriveModuleCss, linkTextRule, splitPseudoElement, withoutShape, MEMBERS_FILL, rewriteSelectorList, blockEnd, PLAIN_HEADING_FACE, rootTwin, neutralTokenCss, isTypeScaleSelector, withoutSectionGutter, BOOKING_CALENDAR_CAP } = require('../dist/utils/module-look-css');
+const { deriveModuleCss, linkTextRule, outlineLinkBorderRule, splitPseudoElement, withoutShape, MEMBERS_FILL, rewriteSelectorList, blockEnd, PLAIN_HEADING_FACE, rootTwin, neutralTokenCss, isTypeScaleSelector, withoutSectionGutter, BOOKING_CALENDAR_CAP } = require('../dist/utils/module-look-css');
 const { readableOnPrimary, siteColorsFromLayer, siteTokenDeclarations, contrastRatio, parseColor } = require('../dist/utils/readable-on-primary');
 
 // The app's siteTokenCss writes `--color-primary-soft:color-mix(…)`; the template defaults spell it `rgba(…)`.
@@ -184,6 +184,21 @@ test('a filled link button keeps a readable label against the site\'s own link c
   assert.equal(linkTextRule('.btn', ':where(x)', 'background:red', new Set()), '', 'no text colour');
   const css = deriveModuleCss('@scope ([data-keystone]){.btn--primary{background:var(--color-primary);color:var(--color-on-primary)}}', { isLayeredSite: true, siteClasses: new Set(['wrap']) });
   assert.ok(css.includes(':is(a:link,a:visited,a){color:var(--color-on-primary)}'), css);
+});
+
+test('on a ported shell an outline link button draws its border from its own text colour (Super Dave, 2026-12-03)', () => {
+  const ghost = ' background: transparent; color: var(--color-primary); border-color: var(--color-primary); ';
+  assert.equal(outlineLinkBorderRule(':where([data-alloro-module-look] .btn--secondary)', ghost), ':where(:is(:where([data-alloro-module-look] .btn--secondary)):is(a)){border-color:currentColor}');
+  assert.equal(outlineLinkBorderRule(':where(x)', 'background:var(--color-primary);color:white;border-color:red'), '', 'a fill keeps its border');
+  assert.equal(outlineLinkBorderRule(':where(x)', 'border-color:var(--color-primary)'), '', 'no text colour (a checked choice)');
+  assert.equal(outlineLinkBorderRule(':where(x)', 'color:inherit;border-color:currentColor'), '', 'already from the text');
+  assert.equal(outlineLinkBorderRule(':where(x)::after', 'color:red;border-color:red'), '', 'a pseudo-element is no link');
+  const layer = '@scope ([data-keystone]){.btn--secondary { background: transparent; color: var(--color-primary); border-color: var(--color-primary); }.btn--primary{background:var(--color-primary);color:var(--color-on-primary);border-color:var(--color-primary)}}';
+  const ported = deriveModuleCss(layer, { isLayeredSite: true });
+  assert.ok(ported.includes(':where(:is(:where([data-alloro-module-look] .btn--secondary),:where(.btn--secondary:where([data-alloro-module-look]))):is(a)){border-color:currentColor}'), ported);
+  assert.equal(ported.split('border-color:currentColor}').length - 1, 1, 'the filled button keeps its border');
+  const plain = deriveModuleCss(layer, { isLayeredSite: false });
+  assert.ok(!plain.includes(':is(a)){border-color:currentColor}'), 'a site that is not a ported shell is unchanged');
 });
 
 test('the Members button fill lives only in the module sheet, unlayered, so unmarked pages keep the floor outline', () => {
