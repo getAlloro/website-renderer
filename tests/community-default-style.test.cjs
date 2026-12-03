@@ -51,7 +51,7 @@ test('a <header> is never mistaken for <head>; no head at all puts the style fir
   assert.equal(withCommunityDefaultStyle(page), `${STYLE}${page}`);
 });
 
-test('no rule is more specific than two classes, none is !important, and none sets a colour or a font family', () => {
+test('no rule is more specific than two classes, only the one-line field\'s edge is !important, and none sets a colour or a font family', () => {
   const body = STYLE.replace(/^<style[^>]*>|<\/style>$/g, '');
   const rules = body.split('}').map((rule) => rule.split('{')[0]).filter(Boolean);
   assert.ok(rules.length > 10);
@@ -62,7 +62,9 @@ test('no rule is more specific than two classes, none is !important, and none se
       assert.ok(!selector.includes('#'), `no ids: ${selector}`);
     }
   }
-  assert.ok(!body.includes('!important'));
+  // The one exception: the edge of a one-line field, which a site's own `input` rule would otherwise make too faint.
+  const forced = body.split('}').filter((rule) => rule.includes('!important')).map((rule) => rule.split('{')[0]);
+  assert.deepEqual(forced, ['.alloro-community-field input.alloro-community-input']);
   assert.ok(!/font-family/.test(body));
   assert.ok(!/(^|[;{])color:(?!inherit)/.test(body), 'text colour is always the site\'s own');
 });
@@ -173,8 +175,43 @@ test('borders and tints come from the text colour, so the page reads on a light 
 });
 
 test('every class the site script draws the Community page with has a rule, or is a plain hook on purpose', () => {
-  const drawn = ['bar', 'you', 'hint', 'row', 'row-title', 'row-link', 'meta', 'posts', 'post', 'post-head', 'author', 'post-body', 'gone', 'actions', 'primary', 'quiet', 'compose', 'form', 'field', 'label', 'input', 'count', 'error', 'rules', 'confirm', 'check', 'pager', 'back', 'topic'];
+  const drawn = ['bar', 'you', 'hint', 'row', 'row-title', 'row-link', 'meta', 'posts', 'post', 'post-head', 'author', 'post-body', 'gone', 'actions', 'primary', 'quiet', 'compose', 'form', 'field', 'label', 'input', 'count', 'error', 'rules', 'confirm', 'check', 'pager', 'back', 'topic', 'reasons', 'reported', 'notice'];
   for (const name of drawn) {
     assert.ok(RULE_LIST.some((rule) => new RegExp(`\\.alloro-community-${name}(?![a-z-])`).test(rule.selector)), `alloro-community-${name}`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Slice 3 (getAlloro/alloro plans/12032026-members-community-safety, T7)
+// ---------------------------------------------------------------------------
+
+test('the title and name fields take the text box\'s border by a rule a site\'s own input rule does not beat', () => {
+  const base = ruleFor('.alloro-community-input');
+  const line = /border:1px solid rgba\(127,127,127,\.85\);border-color:color-mix\(in srgb,currentColor 60%,transparent\)/;
+  assert.match(base.body, line);
+  const oneLine = ruleFor('.alloro-community-field input.alloro-community-input');
+  assert.ok(oneLine, 'the one-line fields have their own rule');
+  // A site's `input` rule can be any strength, so the edge is forced; it is still drawn from the text colour.
+  assert.equal(oneLine.body, 'border:1px solid rgba(127,127,127,.85) !important;border-color:color-mix(in srgb,currentColor 60%,transparent) !important');
+  // It comes after the base rule and changes the border only.
+  assert.ok(RULE_LIST.indexOf(oneLine) > RULE_LIST.indexOf(base));
+  assert.ok(!/padding|min-height|font|background/.test(oneLine.body));
+});
+
+test('the report form\'s reasons lose the browser\'s own box, and each reason is 44px tall', () => {
+  assert.match(ruleFor('fieldset.alloro-community-reasons').body, /(^|;)border:0(;|$)/);
+  assert.match(ruleFor('fieldset.alloro-community-reasons').body, /(^|;)min-width:0(;|$)/);
+  assert.match(ruleFor('label.alloro-community-check').body, /(^|;)min-height:2\.75rem(;|$)/);
+});
+
+test('"Reported" is as tall as the button it replaced and shows the focus moved to it', () => {
+  assert.match(ruleFor('.alloro-community-reported').body, /(^|;)min-height:2\.75rem(;|$)/);
+  assert.equal(ruleFor('.alloro-community-reported:focus').body, 'outline:2px solid currentColor;outline-offset:2px');
+});
+
+test('closed and paused are said in a box with weight, never by colour alone', () => {
+  const notice = ruleFor('.alloro-community-notice').body;
+  assert.match(notice, /font-weight:600/);
+  assert.match(notice, /border:1px solid/);
+  assert.ok(!/(^|;)color:/.test(notice));
 });
