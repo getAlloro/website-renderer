@@ -121,10 +121,12 @@ const ROUTES = [
   { name: 'edit a reply', method: 'POST', path: `/_members/community/posts/${POST}`, body: { body: 'Changed.' }, upstream: '/community/posts/edit', sent: { postId: POST, body: 'Changed.' } },
   { name: 'edit an opening post', method: 'POST', path: `/_members/community/posts/${POST}`, body: { body: 'Changed.', title: 'New title' }, upstream: '/community/posts/edit', sent: { postId: POST, body: 'Changed.', title: 'New title' } },
   { name: 'delete', method: 'DELETE', path: `/_members/community/posts/${POST}`, body: {}, upstream: '/community/posts/delete', sent: { postId: POST } },
+  // Slice 3 (getAlloro/alloro plans/12032026-members-community-safety, T7).
+  { name: 'report', method: 'POST', path: `/_members/community/posts/${POST}/report`, body: { reason: 'spam' }, upstream: '/community/posts/report', sent: { postId: POST, reason: 'spam' } },
 ];
 
 // What a request might carry to try to act as someone else or somewhere else. None of it may reach the app.
-const NOISE = { memberId: 'someone-else', organizationId: 1, projectId: 'another-site', authorMemberId: 'x', groupIds: ['all'], isMine: true, postId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', boardId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', topicId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' };
+const NOISE = { reporterMemberId: 'someone-else', note: 'free text is never forwarded', memberId: 'someone-else', organizationId: 1, projectId: 'another-site', authorMemberId: 'x', groupIds: ['all'], isMine: true, postId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', boardId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', topicId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' };
 
 for (const route of ROUTES) {
   test(`${route.name}: asks the app once with the secret, the site host, the session token and only the named fields`, async () => {
@@ -272,6 +274,7 @@ test('a write from another site, or one not sent as JSON, is refused before the 
     ['POST', `/_members/community/topics/${TOPIC}/replies`, { body: 'A reply.' }],
     ['POST', `/_members/community/posts/${POST}`, { body: 'Changed.' }],
     ['DELETE', `/_members/community/posts/${POST}`, {}],
+    ['POST', `/_members/community/posts/${POST}/report`, { reason: 'spam' }],
   ];
   const refusedHeaders = [
     ['another site', { ...COOKIE, origin: 'https://elsewhere.example', 'content-type': 'application/json' }],
@@ -367,6 +370,9 @@ test('no other method reaches a community route', async () => {
     ['PATCH', `/_members/community/posts/${POST}`],
     ['GET', `/_members/community/posts/${POST}`],
     ['GET', '/_members/community/profile'],
+    ['GET', `/_members/community/posts/${POST}/report`],
+    ['DELETE', `/_members/community/posts/${POST}/report`],
+    ['PUT', `/_members/community/posts/${POST}/report`],
   ];
   for (const [method, path] of attempts) {
     const res = method === 'GET' ? await get(path) : await write(method, path, { body: 'x', displayName: 'x', title: 'x' });
@@ -382,4 +388,76 @@ test('the other member routes keep the headers they had: the community headers a
   // An address that only starts like the community's is not the community's.
   const near = await get('/_members/communityx');
   assert.equal(near.headers['cache-control'], 'no-store');
+});
+
+// ---------------------------------------------------------------------------
+// Reporting a post (getAlloro/alloro plans/12032026-members-community-safety, T7)
+// ---------------------------------------------------------------------------
+
+test('a report with no reason, or one that cannot be a reason, is refused here, and the app is never asked', async () => {
+  const bodies = [{}, { reason: '' }, { reason: 5 }, { reason: ['spam'] }, { reason: 'Spam' }, { reason: 'spam now' }, { reason: 'x'.repeat(25) }, { reason: '<b>' }];
+  for (const body of bodies) {
+    const res = await write('POST', `/_members/community/posts/${POST}/report`, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assertPrivate(res, JSON.stringify(body));
+  }
+  const badId = await write('POST', '/_members/community/posts/not-an-id/report', { reason: 'spam' });
+  assert.equal(badId.status, 404);
+  assertPrivate(badId, 'bad id');
+  assert.equal(upstreamCalls.length, 0);
+});
+
+test('a report keeps the 8 KiB cap: it carries a reason, never a post', async () => {
+  const res = await write('POST', `/_members/community/posts/${POST}/report`, { reason: 'spam', padding: 'x'.repeat(9 * KIB) });
+  assert.equal(res.status, 413);
+  assert.equal(upstreamCalls.length, 0);
+});
+
+test('the app\'s answers to a report pass through as given: 201, the own-post 409, 404 and 429 with how long to wait', async () => {
+  const answers = [
+    [201, { success: true, data: { reported: true }, error: null }, {}],
+    [409, { success: false, data: null, error: { code: 'SITE_MEMBERS_COMMUNITY_OWN_POST', message: "You can't report your own post.", details: null } }, {}],
+    [404, { success: false, data: null, error: { code: 'SITE_MEMBERS_BOARDS_NOT_FOUND', message: 'Not found.', details: null } }, {}],
+    [429, { success: false, data: null, error: { code: 'SITE_MEMBERS_RATE_LIMITED', message: 'Too many.', details: null } }, { 'retry-after': '120' }],
+  ];
+  for (const [status, body, headers] of answers) {
+    upstreamCalls.length = 0;
+    upstreamAnswer = () => ({ status, body, headers });
+    const res = await write('POST', `/_members/community/posts/${POST}/report`, { reason: 'unkind' });
+    assert.equal(res.status, status);
+    assert.deepEqual(res.json, body);
+    assertPrivate(res, String(status));
+    if (headers['retry-after']) assert.equal(res.headers['retry-after'], '120');
+    assert.deepEqual(theCall(String(status)).body, { postId: POST, reason: 'unkind' });
+  }
+});
+
+test('a refused write keeps the details the app sent: the word a member typed and its field reach the page', async () => {
+  const body = {
+    success: false,
+    data: null,
+    error: { code: 'SITE_MEMBERS_COMMUNITY_WORD_BLOCKED', message: 'This community doesn\'t allow the word "zzblocked". Change it and post again.', details: { word: 'zzblocked', field: 'body' } },
+  };
+  upstreamAnswer = () => ({ status: 400, body });
+  for (const [path, sent] of [
+    [`/_members/community/topics/${TOPIC}/replies`, { body: 'A reply with zzblocked.' }],
+    [`/_members/community/boards/${BOARD}/topics`, { title: 'Hello', body: 'zzblocked' }],
+    [`/_members/community/posts/${POST}`, { body: 'zzblocked' }],
+    ['/_members/community/profile', { displayName: 'zzblocked' }],
+  ]) {
+    const res = await write('POST', path, sent);
+    assert.equal(res.status, 400, path);
+    assert.deepEqual(res.json, body, path);
+    assertPrivate(res, path);
+  }
+});
+
+test('closed and paused pass through as the app\'s own 409', async () => {
+  for (const code of ['SITE_MEMBERS_COMMUNITY_TOPIC_CLOSED', 'SITE_MEMBERS_COMMUNITY_POSTING_PAUSED']) {
+    const body = { success: false, data: null, error: { code, message: 'Refused.', details: null } };
+    upstreamAnswer = () => ({ status: 409, body });
+    const res = await write('POST', `/_members/community/topics/${TOPIC}/replies`, { body: 'A reply.' });
+    assert.equal(res.status, 409, code);
+    assert.deepEqual(res.json, body, code);
+  }
 });

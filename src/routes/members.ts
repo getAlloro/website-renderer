@@ -36,6 +36,8 @@
  *   POST   /_members/community/boards/:boardId/topics    start a topic
  *   POST   /_members/community/topics/:topicId/replies   reply
  *   POST   /_members/community/posts/:postId         change her own post     DELETE  the same address: delete it
+ *   POST   /_members/community/posts/:postId/report  report another member's post, with one fixed reason
+ *                                                    (getAlloro/alloro plans/12032026-members-community-safety, T7)
  * The app decides everything (the Boards switch, the session, her groups, which website owns the board, the
  * edit window, every limit). These routes check the shape of the address and of each field, forward the
  * session cookie's token and ONLY the named text fields, and pass the answer through. Who is asking is never
@@ -123,7 +125,8 @@ interface UpstreamCall {
     | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'
     | '/home'
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
-    | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete';
+    | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
+    | '/community/posts/report';
   host: string;
   visitorIp: string | null;
   token?: string | null;
@@ -498,6 +501,8 @@ type CommunityCall = Extract<UpstreamCall['path'], `/community/${string}`>;
 const COMMUNITY_RAW_TEXT_MAX_LENGTH = 8000;
 const COMMUNITY_PAGE_SHAPE = /^[1-9][0-9]{0,4}$/;
 const COMMUNITY_AGREE_VALUE = 'yes';
+// A report's reason is one short fixed word. The app owns the list; this only refuses what cannot be one.
+const COMMUNITY_REASON_SHAPE = /^[a-z_]{1,24}$/;
 
 /**
  * Ask the app about the community for whoever the session cookie belongs to, and pass its answer
@@ -621,6 +626,22 @@ membersRouter.delete('/_members/community/posts/:postId', async (req: Request, r
     return;
   }
   await forwardCommunityCall(req, res, '/community/posts/delete', { postId: id });
+});
+
+// A member reports another member's post. A write like the others: same-site JSON only, the 8 KiB body
+// cap, private and never cached. Only the post's id and the reason go on; who reports is the session's.
+membersRouter.post('/_members/community/posts/:postId/report', async (req: Request, res: Response) => {
+  const id = postId(String(req.params.postId));
+  if (!id) {
+    communityRefusal(res, 404);
+    return;
+  }
+  const reason = req.body?.reason;
+  if (typeof reason !== 'string' || !COMMUNITY_REASON_SHAPE.test(reason)) {
+    communityRefusal(res, 400);
+    return;
+  }
+  await forwardCommunityCall(req, res, '/community/posts/report', { postId: id, reason });
 });
 
 // Anything else under /_members is not a page: never let it fall through to the site route.

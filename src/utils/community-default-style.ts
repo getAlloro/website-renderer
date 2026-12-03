@@ -24,6 +24,11 @@
  * ⛔ BODY TEXT IS NEVER UNDER 16px. The boards wrapper sets `max(1rem,16px)` and its text inherits it.
  * ⛔ NOTHING MOVES. No transition and no animation.
  *
+ * Slice 3 (getAlloro/alloro plans/12032026-members-community-safety, T7) adds the report form's reasons,
+ * "Reported", and the words that stand where the reply box was (a closed topic, a paused member). It also
+ * gives the one-line fields (title, name) the text box's border by a rule one step more specific, because a
+ * site's own `input` rule otherwise wins over the single class and can leave the edge too faint to see.
+ *
  * Analog: utils/courses-default-style.ts.
  */
 
@@ -96,6 +101,9 @@ const BOARD_RULES = [
   `.alloro-community-label{margin:0;font-size:1em;font-weight:600}`,
   `.alloro-community-input{box-sizing:border-box;width:100%;min-height:2.875rem;padding:.6rem .75rem;font:inherit;color:inherit;background:transparent;border:1px solid ${FALLBACK_FIELD_LINE};border-color:${FIELD_LINE};border-radius:8px}`,
   `textarea.alloro-community-input{min-height:9rem;resize:vertical}`,
+  // A site's own rule for `input` (often a faint line) would win over the one class above. This one is
+  // one step more specific, so the title and the name show the same edge as the text box.
+  `.alloro-community-field input.alloro-community-input{border:1px solid ${FALLBACK_FIELD_LINE};border-color:${FIELD_LINE}}`,
   `.alloro-community-count{margin:0}`,
   // An error is marked by a bar and weight, never by colour alone; the site may add its own colour.
   `.alloro-community-error{margin:0;padding-left:.6rem;font-weight:600;border-left:3px solid currentColor}`,
@@ -105,6 +113,15 @@ const BOARD_RULES = [
   `.alloro-community-confirm{margin-top:.75rem}`,
   `label.alloro-community-check{display:flex;align-items:center;gap:.6rem;${TOUCH};font-size:1em;cursor:pointer}`,
   `.alloro-community-check input{flex:none;width:1.25rem;height:1.25rem;margin:0}`,
+  // The report form: four reasons as one group, with the browser's own box and inset taken off.
+  `fieldset.alloro-community-reasons{min-width:0;margin:0;padding:0;border:0}`,
+  `.alloro-community-reasons legend{padding:0;margin-bottom:.25rem}`,
+  // "Reported" stands where "Report" was: words with nothing to press, as tall as the button it replaced.
+  `.alloro-community-reported{display:inline-flex;align-items:center;${TOUCH};font-weight:600}`,
+  `.alloro-community-reported:focus{${FOCUS}}`,
+  // Why there is no box to write in: said in words, in a box, never by colour alone.
+  `.alloro-community-notice{margin:1.5rem 0 0;padding:.75rem 1rem;font-weight:600;overflow-wrap:anywhere;background:${TINT};${BOX}}`,
+  `.alloro-community-bar .alloro-community-notice{flex-basis:100%;margin:0}`,
   `.alloro-community-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem;margin:1rem 0}`,
   `${BOARDS} a:focus-visible,${BOARDS} button:focus-visible,${BOARDS} input:focus-visible,${BOARDS} textarea:focus-visible{${FOCUS}}`,
 ];
