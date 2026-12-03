@@ -51,7 +51,7 @@ test('a <header> is never mistaken for <head>; no head at all puts the style fir
   assert.equal(withCommunityDefaultStyle(page), `${STYLE}${page}`);
 });
 
-test('no rule is more specific than two classes, none is !important, and none sets a colour or a font family', () => {
+test('no rule is more specific than two classes, only the one-line field\'s edge is !important, and none sets a colour or a font family', () => {
   const body = STYLE.replace(/^<style[^>]*>|<\/style>$/g, '');
   const rules = body.split('}').map((rule) => rule.split('{')[0]).filter(Boolean);
   assert.ok(rules.length > 10);
@@ -62,7 +62,9 @@ test('no rule is more specific than two classes, none is !important, and none se
       assert.ok(!selector.includes('#'), `no ids: ${selector}`);
     }
   }
-  assert.ok(!body.includes('!important'));
+  // The one exception: the edge of a one-line field, which a site's own `input` rule would otherwise make too faint.
+  const forced = body.split('}').filter((rule) => rule.includes('!important')).map((rule) => rule.split('{')[0]);
+  assert.deepEqual(forced, ['.alloro-community-field input.alloro-community-input']);
   assert.ok(!/font-family/.test(body));
   assert.ok(!/(^|[;{])color:(?!inherit)/.test(body), 'text colour is always the site\'s own');
 });
@@ -189,7 +191,8 @@ test('the title and name fields take the text box\'s border by a rule a site\'s 
   assert.match(base.body, line);
   const oneLine = ruleFor('.alloro-community-field input.alloro-community-input');
   assert.ok(oneLine, 'the one-line fields have their own rule');
-  assert.match(oneLine.body, line);
+  // A site's `input` rule can be any strength, so the edge is forced; it is still drawn from the text colour.
+  assert.equal(oneLine.body, 'border:1px solid rgba(127,127,127,.85) !important;border-color:color-mix(in srgb,currentColor 60%,transparent) !important');
   // It comes after the base rule and changes the border only.
   assert.ok(RULE_LIST.indexOf(oneLine) > RULE_LIST.indexOf(base));
   assert.ok(!/padding|min-height|font|background/.test(oneLine.body));

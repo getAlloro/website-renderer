@@ -25,9 +25,14 @@
  * ⛔ NOTHING MOVES. No transition and no animation.
  *
  * Slice 3 (getAlloro/alloro plans/12032026-members-community-safety, T7) adds the report form's reasons,
- * "Reported", and the words that stand where the reply box was (a closed topic, a paused member). It also
- * gives the one-line fields (title, name) the text box's border by a rule one step more specific, because a
- * site's own `input` rule otherwise wins over the single class and can leave the edge too faint to see.
+ * "Reported", and the words that stand where the reply box was (a closed topic, a paused member).
+ *
+ * ⛔ ONE EXCEPTION TO "THE SITE WINS": THE EDGE OF A ONE-LINE FIELD (title, name) IS `!important`. A site's
+ * own rule for `input` can be any strength (the demo's is `input:not(…):not(…):not(…):not(…)`), and it
+ * often draws a faint line: on the light demo it was 1.6:1 against the page, under the 3:1 a field's edge
+ * needs. No selector of ours can promise to beat it, so the border, and only the border, is `!important`.
+ * It is still drawn from the text colour. A site that wants another edge says so for this class with
+ * `!important` in its own stylesheet, which loads later and wins.
  *
  * Analog: utils/courses-default-style.ts.
  */
@@ -101,9 +106,9 @@ const BOARD_RULES = [
   `.alloro-community-label{margin:0;font-size:1em;font-weight:600}`,
   `.alloro-community-input{box-sizing:border-box;width:100%;min-height:2.875rem;padding:.6rem .75rem;font:inherit;color:inherit;background:transparent;border:1px solid ${FALLBACK_FIELD_LINE};border-color:${FIELD_LINE};border-radius:8px}`,
   `textarea.alloro-community-input{min-height:9rem;resize:vertical}`,
-  // A site's own rule for `input` (often a faint line) would win over the one class above. This one is
-  // one step more specific, so the title and the name show the same edge as the text box.
-  `.alloro-community-field input.alloro-community-input{border:1px solid ${FALLBACK_FIELD_LINE};border-color:${FIELD_LINE}}`,
+  // A site's own rule for `input` (often a faint line, and of any strength) would win over the one class
+  // above. The edge alone is `!important`, so the title and the name show the same edge as the text box.
+  `.alloro-community-field input.alloro-community-input{border:1px solid ${FALLBACK_FIELD_LINE} !important;border-color:${FIELD_LINE} !important}`,
   `.alloro-community-count{margin:0}`,
   // An error is marked by a bar and weight, never by colour alone; the site may add its own colour.
   `.alloro-community-error{margin:0;padding-left:.6rem;font-weight:600;border-left:3px solid currentColor}`,
