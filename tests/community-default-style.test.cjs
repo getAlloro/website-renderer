@@ -89,3 +89,92 @@ test('the community block is as wide as the course block, so the two line up on 
   assert.equal(community.side, courses.side);
   assert.equal(community.boxSizing, courses.boxSizing, 'neither sets its own box model');
 });
+
+// ── The Community page: boards, topics, posts and forms (getAlloro/alloro plans/12032026-members-community-boards, T7) ──
+
+const BOARDS_HOOK = '<div data-alloro-community="boards"></div>';
+const RULE_LIST = STYLE.replace(/^<style[^>]*>|<\/style>$/g, '').split('}').filter(Boolean).map((rule) => {
+  const [selector, body] = rule.split('{');
+  return { selector, body };
+});
+const ruleFor = (selector) => RULE_LIST.find((rule) => rule.selector.split(',').includes(selector));
+
+test('the Community page gets the same one style block as the member home', () => {
+  const page = `<html><head><link rel="stylesheet" href="/site.css"></head><body><section class="alloro-community alloro-community-boards"><h1>Community</h1>${BOARDS_HOOK}</section></body></html>`;
+  const styled = withCommunityDefaultStyle(page);
+  assert.equal(styled, page.replace('<head>', `<head>${STYLE}`));
+  assert.equal(withCommunityDefaultStyle(styled), styled, 'never added twice');
+});
+
+test('the member home\'s rules are unchanged: the boards rules only follow them', () => {
+  const body = STYLE.replace(/^<style[^>]*>|<\/style>$/g, '');
+  const firstBoardsRule = body.indexOf('.alloro-community-boards{');
+  assert.ok(firstBoardsRule > 0);
+  const homeRules = body.slice(0, firstBoardsRule);
+  assert.match(homeRules, /^\.alloro-community\{max-width:46rem;margin:0 auto;padding:clamp\(1\.75rem,5vw,3\.25rem\) 1\.25rem 0\}/);
+  assert.ok(homeRules.endsWith('.alloro-community+.alloro-courses h2{margin:1rem 0 .75rem;font-size:1.3rem;line-height:1.25}'));
+  assert.ok(!/alloro-community-(row|post|primary|quiet|input|form|pager)/.test(homeRules));
+});
+
+test('everything a member presses on the Community page meets the 44px touch floor', () => {
+  for (const selector of ['a.alloro-community-row-link', 'a.alloro-community-back', '.alloro-community-primary', 'button.alloro-community-quiet', 'label.alloro-community-check']) {
+    const rule = ruleFor(selector);
+    assert.ok(rule, `${selector} has a rule`);
+    assert.match(rule.body, /(^|;)min-height:2\.75rem(;|$)/, selector);
+  }
+  // A field is a little taller than the floor, and a post box is tall enough to write in.
+  assert.match(ruleFor('.alloro-community-input').body, /(^|;)min-height:2\.875rem(;|$)/);
+  assert.match(ruleFor('textarea.alloro-community-input').body, /(^|;)min-height:9rem(;|$)/);
+});
+
+test('every link, button and field on the Community page shows focus, and so does the post focus is moved to', () => {
+  const focus = RULE_LIST.find((rule) => rule.selector.includes(':focus-visible') && rule.selector.includes('.alloro-community-boards'));
+  assert.ok(focus);
+  assert.deepEqual(focus.selector.split(','), ['a', 'button', 'input', 'textarea'].map((tag) => `.alloro-community-boards ${tag}:focus-visible`));
+  assert.equal(focus.body, 'outline:2px solid currentColor;outline-offset:2px');
+  assert.equal(ruleFor('.alloro-community-post:focus').body, 'outline:2px solid currentColor;outline-offset:2px');
+  assert.ok(!/outline:(none|0)/.test(STYLE), 'no rule takes a focus outline away');
+});
+
+test('body text on the Community page is never under 16px', () => {
+  assert.match(ruleFor('.alloro-community-boards').body, /(^|;)font-size:max\(1rem,16px\)(;|$)/);
+  const first = RULE_LIST.findIndex((rule) => rule.selector === '.alloro-community-boards');
+  for (const rule of RULE_LIST.slice(first)) {
+    const size = /(?:^|;)font-size:([^;]*)/.exec(rule.body);
+    if (!size) continue;
+    const em = /^([0-9.]+)em$/.exec(size[1]);
+    assert.ok(size[1] === 'max(1rem,16px)' || (em && Number(em[1]) >= 1), `${rule.selector} sets ${size[1]}`);
+  }
+  // A field's name does not shrink with a site's own `label` rule.
+  assert.match(ruleFor('.alloro-community-label').body, /(^|;)font-size:1em(;|$)/);
+  assert.match(ruleFor('label.alloro-community-check').body, /(^|;)font-size:1em(;|$)/);
+  // A field takes the page's own size, so a phone does not zoom in when it is tapped.
+  assert.match(ruleFor('.alloro-community-input').body, /(^|;)font:inherit(;|$)/);
+});
+
+test('nothing moves: no transition, no animation, no transform', () => {
+  assert.ok(!/transition|animation|@keyframes|transform/.test(STYLE));
+});
+
+test('an error is marked by more than colour, and an empty error or count takes no room', () => {
+  assert.match(ruleFor('.alloro-community-error').body, /font-weight:600/);
+  assert.match(ruleFor('.alloro-community-error').body, /border-left:3px solid currentColor/);
+  assert.equal(ruleFor('.alloro-community-error:empty').body, 'display:none');
+  assert.equal(ruleFor('.alloro-community-count:empty').body, 'display:none');
+});
+
+test('borders and tints come from the text colour, so the page reads on a light or a dark site', () => {
+  const first = RULE_LIST.findIndex((rule) => rule.selector === '.alloro-community-boards');
+  const boards = RULE_LIST.slice(first).map((rule) => rule.body).join(';');
+  assert.ok(!/#[0-9a-f]{3,8}\b/i.test(boards), 'no hex colour');
+  assert.ok(!/\b(white|black)\b/.test(boards));
+  for (const colour of boards.match(/rgba?\([^)]*\)/g) || []) assert.match(colour, /^rgba\(127,127,127,/, 'the only fixed colour is the neutral fallback for old browsers');
+  assert.match(ruleFor('.alloro-community-input').body, /border-color:color-mix\(in srgb,currentColor 60%,transparent\)/);
+});
+
+test('every class the site script draws the Community page with has a rule, or is a plain hook on purpose', () => {
+  const drawn = ['bar', 'you', 'hint', 'row', 'row-title', 'row-link', 'meta', 'posts', 'post', 'post-head', 'author', 'post-body', 'gone', 'actions', 'primary', 'quiet', 'compose', 'form', 'field', 'label', 'input', 'count', 'error', 'rules', 'confirm', 'check', 'pager', 'back', 'topic'];
+  for (const name of drawn) {
+    assert.ok(RULE_LIST.some((rule) => new RegExp(`\\.alloro-community-${name}(?![a-z-])`).test(rule.selector)), `alloro-community-${name}`);
+  }
+});
