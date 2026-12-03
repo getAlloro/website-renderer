@@ -188,17 +188,17 @@ test('a filled link button keeps a readable label against the site\'s own link c
 
 test('on a ported shell an outline link button draws its border from its own text colour (Super Dave, 2026-12-03)', () => {
   const ghost = ' background: transparent; color: var(--color-primary); border-color: var(--color-primary); ';
-  assert.equal(outlineLinkBorderRule(':where([data-alloro-module-look] .btn--secondary)', ghost), ':where(:is(:where([data-alloro-module-look] .btn--secondary)):is(a)){border-color:currentColor}');
+  assert.equal(outlineLinkBorderRule(':where([data-alloro-module-look] .btn--secondary)', ghost), ':is(:where([data-alloro-module-look] .btn--secondary)):is(a){border-color:currentColor}');
   assert.equal(outlineLinkBorderRule(':where(x)', 'background:var(--color-primary);color:white;border-color:red'), '', 'a fill keeps its border');
   assert.equal(outlineLinkBorderRule(':where(x)', 'border-color:var(--color-primary)'), '', 'no text colour (a checked choice)');
   assert.equal(outlineLinkBorderRule(':where(x)', 'color:inherit;border-color:currentColor'), '', 'already from the text');
   assert.equal(outlineLinkBorderRule(':where(x)::after', 'color:red;border-color:red'), '', 'a pseudo-element is no link');
   const layer = '@scope ([data-keystone]){.btn--secondary { background: transparent; color: var(--color-primary); border-color: var(--color-primary); }.btn--primary{background:var(--color-primary);color:var(--color-on-primary);border-color:var(--color-primary)}}';
   const ported = deriveModuleCss(layer, { isLayeredSite: true });
-  assert.ok(ported.includes(':where(:is(:where([data-alloro-module-look] .btn--secondary),:where(.btn--secondary:where([data-alloro-module-look]))):is(a)){border-color:currentColor}'), ported);
+  assert.ok(ported.includes(':is(:where([data-alloro-module-look] .btn--secondary),:where(.btn--secondary:where([data-alloro-module-look]))):is(a){border-color:currentColor}'), ported);
   assert.equal(ported.split('border-color:currentColor}').length - 1, 1, 'the filled button keeps its border');
   const plain = deriveModuleCss(layer, { isLayeredSite: false });
-  assert.ok(!plain.includes(':is(a)){border-color:currentColor}'), 'a site that is not a ported shell is unchanged');
+  assert.ok(!plain.includes(':is(a){border-color:currentColor}'), 'a site that is not a ported shell is unchanged');
 });
 
 test('the Members button fill lives only in the module sheet, unlayered, so unmarked pages keep the floor outline', () => {
