@@ -128,7 +128,10 @@ function buildFormScript(projectId: string, apiBase: string): string {
         })
         .then(function(r){if(!r.ok)throw new Error('fail');return r.json();})
         .then(function(){
-          window.location.href=formType==='newsletter'?'/newsletter-success':'/success';
+          var _dest=formType==='newsletter'?'/newsletter-success':'/success';
+          var _sp=form.getAttribute('data-success-path');
+          if(_sp&&typeof URL==='function'){try{var _u=new URL(_sp,window.location.origin);if(_u.origin===window.location.origin){_dest=_u.pathname+_u.search+_u.hash;}}catch(_e){}}
+          window.location.href=_dest;
         })
         .catch(function(){
           if(btn){btn.textContent='Error \\u2014 Try Again';btn.style.backgroundColor='#dc2626';}
