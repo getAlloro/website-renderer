@@ -78,4 +78,5 @@ test('the thank-you page is one section, never indexed, with a way home', () => 
   assert.match(html, /<h1[^>]*>Thank you<\/h1>/);
   assert.match(html, /href="\/"/);
   assert.doesNotMatch(html, /Powered by/);
+  assert.match(html, /alloro-thank-you-icon svg[^{]*{fill:none!important;stroke:currentColor/);
 });
