@@ -18,6 +18,7 @@ import { siteArchivedPage } from '../templates/site-archived';
 import { pageNotFoundPage } from '../templates/page-not-found';
 import { memberForbiddenPage } from '../templates/member-forbidden';
 import { successPage } from '../templates/success-page';
+import { thankYouPage } from '../templates/thank-you-section';
 import { renderPage, normalizeSections, injectSeoMeta } from '../utils/renderer';
 import { resolvePostBlocks } from '../services/postblock.service';
 import { resolveGenerationRender, resolveGenerationSinglePost, generationPublishedReadinessMarker, generationPostReadinessMarker } from '../services/generation-render.service';
@@ -718,9 +719,15 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
       }
     }
 
-    // Serve fallback success page if no DB page exists for /success
+    // No page of the site's own at /success: draw the thank-you page inside the site's wrapper (its
+    // header, menu and footer), never indexed. A site with no wrapper keeps the standalone page.
     if (pagePath === '/success') {
-      res.type('html').send(successPage(businessName, project.primary_color ?? undefined));
+      if (!project.wrapper) {
+        res.type('html').send(successPage(businessName, project.primary_color ?? undefined));
+        return;
+      }
+      const html = await assembleResolvedHtml(project, thankYouPage(businessName), servingHost);
+      res.type('html').send(forceNoindex(html));
       return;
     }
 
