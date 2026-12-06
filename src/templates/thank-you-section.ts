@@ -15,6 +15,7 @@ const STYLE = [
   '.alloro-thank-you-card{max-width:34rem;text-align:center}',
   '.alloro-thank-you-icon{width:4rem;height:4rem;margin:0 auto 1.5rem;border-radius:999px;display:flex;align-items:center;justify-content:center;',
   'background:color-mix(in srgb,var(--color-primary,#1f2937) 12%,transparent);color:var(--color-primary,#1f2937)}',
+  '.alloro-thank-you-icon svg,.alloro-thank-you-icon svg *{fill:none!important;stroke:currentColor!important;stroke-width:2!important}',
   '.alloro-thank-you-title{margin:0 0 .75rem;font-family:var(--font-heading,inherit);font-size:clamp(1.9rem,4vw,2.6rem);font-weight:600;line-height:1.15;color:var(--color-ink,inherit)}',
   '.alloro-thank-you-text{margin:0 0 2rem;line-height:1.6;color:var(--color-muted,#6b7280)}',
   '.alloro-thank-you-link{display:inline-flex;align-items:center;justify-content:center;min-height:2.75rem;padding:.75rem 1.5rem;',
