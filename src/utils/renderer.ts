@@ -79,7 +79,7 @@ function buildFormScript(projectId: string, apiBase: string): string {
       path.setAttribute('d','M12 2l7 4v5c0 5.25-3.5 10-7 12-3.5-2-7-6.75-7-12V6l7-4z');path.style.fill=dColor;
       svg.appendChild(path);
       var lbl=document.createElement('span');
-      lbl.textContent='Powered by Alloro Protect\\u2122';
+      lbl.textContent='Powered by Alloro\\u00ae Protect';
       lbl.style.cssText='font-size:12px;line-height:1.4;color:'+dColor+';font-family:system-ui,sans-serif;text-underline-offset:2px;';
       badge.appendChild(svg);badge.appendChild(lbl);
       form.parentNode.insertBefore(badge,form.nextSibling);
@@ -200,22 +200,22 @@ function injectCodeSnippets(
 
   if (byLocation.head_start.length > 0) {
     const code = byLocation.head_start.map((s) => s.code).join('\n');
-    result = result.replace(/<head>/i, `<head>\n${code}`);
+    result = result.replace(/<head>/i, (m) => `${m}\n${code}`);
   }
 
   if (byLocation.head_end.length > 0) {
     const code = byLocation.head_end.map((s) => s.code).join('\n');
-    result = result.replace(/<\/head>/i, `${code}\n</head>`);
+    result = result.replace(/<\/head>/i, (m) => `${code}\n${m}`);
   }
 
   if (byLocation.body_start.length > 0) {
     const code = byLocation.body_start.map((s) => s.code).join('\n');
-    result = result.replace(/<body([^>]*)>/i, `<body$1>\n${code}`);
+    result = result.replace(/<body([^>]*)>/i, (m) => `${m}\n${code}`);
   }
 
   if (byLocation.body_end.length > 0) {
     const code = byLocation.body_end.map((s) => s.code).join('\n');
-    result = result.replace(/<\/body>/i, `${code}\n</body>`);
+    result = result.replace(/<\/body>/i, (m) => `${code}\n${m}`);
   }
 
   return result;
@@ -319,7 +319,7 @@ export function renderPage(
   // were already stripped from the wrapper and section content above.
   if (projectId && apiBaseUrl) {
     const formScript = buildFormScript(projectId, apiBaseUrl);
-    finalHtml = finalHtml.replace(/<\/body>/i, `${formScript}\n</body>`);
+    finalHtml = finalHtml.replace(/<\/body>/i, (m) => `${formScript}\n${m}`);
   }
 
   return finalHtml;
