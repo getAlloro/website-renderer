@@ -270,19 +270,19 @@ async function assembleArtifactHtml(project: Project, page: Page, servingHost: s
 
     if (byLocation.head_start.length > 0) {
       const code = byLocation.head_start.map((s) => s.code).join('\n');
-      html = html.replace(/<head>/i, `<head>\n${code}`);
+      html = html.replace(/<head>/i, (m) => `${m}\n${code}`);
     }
     if (byLocation.head_end.length > 0) {
       const code = byLocation.head_end.map((s) => s.code).join('\n');
-      html = html.replace(/<\/head>/i, `${code}\n</head>`);
+      html = html.replace(/<\/head>/i, (m) => `${code}\n${m}`);
     }
     if (byLocation.body_start.length > 0) {
       const code = byLocation.body_start.map((s) => s.code).join('\n');
-      html = html.replace(/<body([^>]*)>/i, `<body$1>\n${code}`);
+      html = html.replace(/<body([^>]*)>/i, (m) => `${m}\n${code}`);
     }
     if (byLocation.body_end.length > 0) {
       const code = byLocation.body_end.map((s) => s.code).join('\n');
-      html = html.replace(/<\/body>/i, `${code}\n</body>`);
+      html = html.replace(/<\/body>/i, (m) => `${code}\n${m}`);
     }
   }
 
