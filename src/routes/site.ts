@@ -16,6 +16,7 @@ import { siteNotFoundPage } from '../templates/site-not-found';
 import { siteNotReadyPage } from '../templates/site-not-ready';
 import { siteArchivedPage } from '../templates/site-archived';
 import { pageNotFoundPage } from '../templates/page-not-found';
+import { recordPageMiss } from '../services/page-miss.service';
 import { memberForbiddenPage } from '../templates/member-forbidden';
 import { successPage } from '../templates/success-page';
 import { thankYouPage } from '../templates/thank-you-section';
@@ -736,6 +737,8 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
     // hid broken links from Search Console, and masked every legacy-URL
     // migration gap. Redirect rows (resolved above) remain the correct way
     // to keep old URLs working.
+    // Count it (switched off unless PAGE_MISS_SENSOR_ENABLED=true; never changes this response).
+    recordPageMiss(project.id, { path: req.originalUrl, userAgent: req.get('user-agent'), referer: req.get('referer') });
     res.status(404).type('html').send(pageNotFoundPage(businessName));
     return;
   }
