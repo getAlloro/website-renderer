@@ -11,6 +11,7 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         PORT: 7777,
+        DB_POOL_MAX: '30',
       },
     },
   ],

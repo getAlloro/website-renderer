@@ -1,6 +1,23 @@
 import knex, { Knex } from 'knex';
 
-function buildConfig(): Knex.Config {
+/** The production ceiling when DB_POOL_MAX is unset or not a usable number: the smaller, safe size. */
+export const DEFAULT_POOL_MAX = 30;
+/** Never above the old fixed value, so a typo cannot raise the renderer's share of the database. */
+export const POOL_MAX_LIMIT = 50;
+
+/**
+ * Connections this process may hold at most in production (DB_POOL_MAX, set in ecosystem.config.js).
+ * The renderer shares the production database and user with the Alloro app, so its pool counts against the
+ * same connection slots. Budget, prod 184: alloro backend 40x2 + worker 30 + migration 5 + renderer 30 + scripts 10 + rdsadmin 3 = 158
+ */
+export function poolMaxFromEnv(raw: string | undefined): number {
+  const text = (raw ?? '').trim();
+  if (!/^\d+$/.test(text)) return DEFAULT_POOL_MAX;
+  const value = Number(text);
+  return value >= 1 && value <= POOL_MAX_LIMIT ? value : DEFAULT_POOL_MAX;
+}
+
+export function buildConfig(): Knex.Config {
   const defaultSchema = process.env.DATABASE_SCHEMA || 'website_builder';
   const environment = process.env.NODE_ENV || 'development';
   const shared = {
@@ -29,7 +46,7 @@ function buildConfig(): Knex.Config {
       ...shared,
       pool: {
         min: 0,
-        max: 50,
+        max: poolMaxFromEnv(process.env.DB_POOL_MAX),
         acquireTimeoutMillis: 90000,
         createTimeoutMillis: 30000,
         destroyTimeoutMillis: 5000,
