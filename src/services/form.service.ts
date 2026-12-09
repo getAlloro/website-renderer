@@ -9,10 +9,17 @@
  * The markup is written by the Alloro app at publish time
  * (website_builder.forms → form_versions.rendered_html) and is trusted, like post
  * content: it goes into the page verbatim.
+ *
+ * A form whose "Who can send this form" is not Everyone (forms.send_access, getAlloro/alloro
+ * plans/12082026-member-form-group-gate, B6) is stamped with a marker on its <form> tag, so the
+ * form script sends it through the site's own /_members/forms/submit. The marker only picks where
+ * the browser sends: the app checks the sender on every send and refuses a members-only form on
+ * the public route whatever the markup says. The stamped markup is what is cached.
  */
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { FORM_MEMBERS_ONLY_ATTRIBUTE } from '../lib/formMembersOnly';
 import {
   FORM_BLOCK_SHORTCODE_REGEX,
   parseFormBlockShortcodes,
@@ -26,9 +33,24 @@ export const FORM_BLOCK_TTL = 60; // 1 minute — a publish shows up within a mi
 // would fail the whole query and strip every form on the page.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+// Must match FORM_SEND_ACCESS.everyone in the app's config/formSendAccess.ts.
+const SEND_ACCESS_EVERYONE = 'everyone';
+
 interface FormBlockRow {
   id: string;
   rendered_html: string | null;
+  send_access: string | null;
+}
+
+/**
+ * The first <form tag of a members-only form's markup, marked; any other form's markup,
+ * unchanged. Same rule as the app's markMembersOnlyForm, so the admin preview and the live
+ * site mark the same forms. A missing value reads as Everyone, as the app reads it.
+ */
+export function markMembersOnlyForm(markup: string, sendAccess: string | null | undefined): string {
+  if (!markup || !sendAccess || sendAccess === SEND_ACCESS_EVERYONE) return markup;
+  if (markup.includes(FORM_MEMBERS_ONLY_ATTRIBUTE)) return markup;
+  return markup.replace(/<form\b/i, `<form ${FORM_MEMBERS_ONLY_ATTRIBUTE}="true"`);
 }
 
 function cacheKey(projectId: string, formId: string): string {
@@ -85,7 +107,7 @@ async function fetchPublishedMarkup(projectId: string, ids: string[]): Promise<F
     .where('f.project_id', projectId)
     .where('f.status', 'active')
     .whereIn('f.id', ids)
-    .select('f.id', 'v.rendered_html');
+    .select('f.id', 'v.rendered_html', 'f.send_access');
 }
 
 function stripFormBlocks(html: string): string {
@@ -137,7 +159,7 @@ export async function resolveFormBlocks(html: string, projectId: string): Promis
         if (!row.rendered_html) {
           console.warn(`[form-block] Form ${id} is published without markup (project ${projectId}); rendering nothing`);
         }
-        fresh.set(id, row.rendered_html || '');
+        fresh.set(id, markMembersOnlyForm(row.rendered_html || '', row.send_access));
       }
 
       for (const id of queryable) {
