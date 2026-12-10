@@ -168,6 +168,32 @@ test('page selection requires a published version of the exact project and path'
   assert.equal(await pages.getPageToRender(PROJECT_ID, '/private'), published);
 });
 
+test('the public route adds the review default only for the resolved managed /review page', async () => {
+  const managed = '<section data-section-kind="review" data-review-page><div class="container"><h1>Owner’s exact words</h1></div></section>';
+  const owner = '<section><a href="https://reviews.example.invalid/owner">Google review</a></section>';
+  rows.pages = [
+    page('/review', 'published', {
+      sections: { sections: [{ name: 'review', content: managed }] },
+      seo_data: { robots: 'noindex, nofollow' },
+    }),
+    page('/elsewhere', 'published', { sections: [{ name: 'review', content: managed }] }),
+  ];
+  const response = await request(HOSTS[0], '/review?synthetic=1');
+  assert.equal(response.status, 200);
+  assert.match(response.body, /<head><style data-alloro-review-default>/);
+  assert.match(response.body, /<meta name="robots" content="noindex, nofollow"/);
+  assert.ok(response.body.includes(managed));
+  const unrelated = await request(HOSTS[0], '/elsewhere');
+  assert.equal(unrelated.status, 200);
+  assert.doesNotMatch(unrelated.body, /data-alloro-review-default/);
+
+  rows.pages[0] = page('/review', 'published', { sections: [{ name: 'review', content: owner }] });
+  const custom = await request(HOSTS[0], '/review');
+  assert.equal(custom.status, 200);
+  assert.doesNotMatch(custom.body, /data-alloro-review-default/);
+  assert.ok(custom.body.includes(owner));
+});
+
 test('artifact path and asset lookup exclude draft/inactive and other-project bundles', async () => {
   rows.pages = [
     page('/private-tool', 'draft', { page_type: 'artifact', artifact_s3_prefix: DRAFT_MARKER }),
