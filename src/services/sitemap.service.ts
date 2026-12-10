@@ -16,6 +16,13 @@ import { excludeGatedPosts, gatedPostPath, listGatedPaths, listGatedPosts, match
 
 const CACHE_TTL = 3600; // 1 hour — content changes surface via ?nocache=1 or TTL
 
+/** An explicit deployment choice; established sites keep their existing www preference. */
+export function resolveCanonicalDomainMode(raw: string | undefined = process.env.RENDERER_CANONICAL_DOMAIN_MODE): 'www-preferred' | 'primary-configured' {
+  if (raw === undefined || raw === 'www-preferred') return 'www-preferred';
+  if (raw === 'primary-configured') return raw;
+  throw new Error('RENDERER_CANONICAL_DOMAIN_MODE must be www-preferred or primary-configured.');
+}
+
 /**
  * The single canonical host for a site — shared by canonical tags, og:url,
  * sitemap loc URLs, the robots Sitemap: line, AND the host-unification
@@ -28,12 +35,14 @@ const CACHE_TTL = 3600; // 1 hour — content changes surface via ?nocache=1 or 
  * Console on www, so www is the lowest-churn unification (canonicals don't
  * move; only the sitemap/robots host aligns to match). Falls back to the bare
  * custom_domain when there is no www alt, and to the generated hostname for
- * sites without a custom domain (never www'd).
+ * sites without a custom domain (never www'd). The opt-in primary-configured
+ * deployment mode keeps the exact connected custom_domain instead of its alt.
  */
 export function primaryPublicHost(project: Project): string {
+  const mode = resolveCanonicalDomainMode();
   if (project.custom_domain) {
     const wwwVariant = `www.${project.custom_domain}`;
-    if (project.custom_domain_alt === wwwVariant) return wwwVariant;
+    if (mode === 'www-preferred' && project.custom_domain_alt === wwwVariant) return wwwVariant;
     return project.custom_domain;
   }
   return `${project.generated_hostname}.sites.getalloro.com`;
@@ -50,17 +59,16 @@ function xmlEscape(value: string): string {
 
 export async function buildRobotsTxt(project: Project): Promise<string> {
   const redis = getRedis();
+  const host = primaryPublicHost(project);
   const cacheKey = `robots:${project.id}`;
+  const robots = `User-agent: *\nAllow: /\n\nSitemap: https://${host}/sitemap.xml\n`;
 
   try {
     const cached = await redis.get(cacheKey);
-    if (cached) return cached;
+    if (cached === robots) return cached;
   } catch {
     // cache miss/error — build fresh
   }
-
-  const host = primaryPublicHost(project);
-  const robots = `User-agent: *\nAllow: /\n\nSitemap: https://${host}/sitemap.xml\n`;
 
   try {
     await redis.set(cacheKey, robots, 'EX', CACHE_TTL);
@@ -127,19 +135,32 @@ export async function buildSitemapXml(project: Project): Promise<string> {
   return removeGatedSitemapEntries(withoutGatedPosts, host, await listGatedPaths(project));
 }
 
+/** Validate our own serialized cache format and every URL without changing the app's invalidation key. */
+function cachedSitemapUsesHost(xml: string, host: string): boolean {
+  const document = xml.match(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">\n([\s\S]*)<\/urlset>\n$/);
+  if (!document) return false;
+  const origin = xmlEscape(`https://${host}/`);
+  let sameHost = true;
+  const remainder = document[1].replace(
+    / {2}<url>\n {4}<loc>([^<]*)<\/loc>(?:\n {4}<lastmod>[^<]*<\/lastmod>)?\n {2}<\/url>/g,
+    (_entry: string, loc: string) => { if (!loc.startsWith(origin)) sameHost = false; return ''; }
+  );
+  return sameHost && remainder.trim() === ''; // A valid empty sitemap is independent of its host.
+}
+
 async function buildCachedSitemapXml(project: Project, gatedPostIds: readonly string[]): Promise<string> {
   const redis = getRedis();
+  const host = primaryPublicHost(project);
   const cacheKey = `sitemap:${project.id}`;
 
   try {
     const cached = await redis.get(cacheKey);
-    if (cached) return cached;
+    if (cached && cachedSitemapUsesHost(cached, host)) return cached;
   } catch {
     // cache miss/error — build fresh
   }
 
   const db = getDb();
-  const host = primaryPublicHost(project);
 
   const pages: Array<{ path: string; updated_at: Date | string | null; seo_data: unknown }> = await db(
     'website_builder.pages'

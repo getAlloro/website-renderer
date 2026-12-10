@@ -60,14 +60,14 @@
  */
 
 import express, { Router, Request, Response, NextFunction } from 'express';
-import { getApiBaseUrl } from '../lib/apiBaseUrl';
 import { memberForbiddenPage } from '../templates/member-forbidden';
 import { pageNotFoundPage } from '../templates/page-not-found';
+import { boundedString, callApp, context, fail, siteHost, unavailable, type Envelope, type UpstreamCall } from './member-forwarding';
+import { memberDoorRouter } from './member-door';
 import {
   buildClearMemberCookie,
   buildMemberCookie,
   buildSignInRedirect,
-  hostWithoutPort,
   isSameSiteJsonPost,
   isValidMemberToken,
   readMemberToken,
@@ -75,8 +75,6 @@ import {
   safeNextPath,
 } from '../middleware/memberSession';
 
-const APP_PATH = '/api/site-members-public';
-const UPSTREAM_TIMEOUT_MS = 10_000;
 const BODY_LIMIT = '8kb';
 // A member's post is up to 4,000 characters, which does not fit in 8 KiB once encoded.
 // Must match SITE_COMMUNITY_WRITE_BODY_LIMIT in the app's config/siteCommunity.ts.
@@ -84,20 +82,12 @@ const COMMUNITY_WRITE_BODY_LIMIT = '24kb';
 // A members-only form's answer. Must match FORM_MEMBER_SEND_BODY_LIMIT in the app's config/formSendAccess.ts.
 const FORM_SEND_BODY_LIMIT = '256kb';
 
-// Must match the header and env names in the app's config/siteMembers.ts.
-const SECRET_ENV = 'SITE_MEMBERS_RENDERER_SECRET';
-const SECRET_HEADER = 'x-alloro-renderer-secret';
-const SITE_HOST_HEADER = 'x-alloro-site-host';
-const VISITOR_IP_HEADER = 'x-alloro-visitor-ip';
-// The visitor's browser name, sent only on an agreement signature so the signed copy records her browser.
-const VISITOR_AGENT_HEADER = 'x-alloro-visitor-agent';
+// The signature records the member's own browser, capped exactly as before.
 const VISITOR_AGENT_MAX_LENGTH = 512;
-const MEMBER_TOKEN_HEADER = 'x-alloro-member-token';
 
 const MAX_EMAIL_LENGTH = 320;
 const MAX_CODE_LENGTH = 64;
 const MAX_NEXT_LENGTH = 512;
-const HOST_SHAPE = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 
 const FILES_PATH = '/_members/files/';
 const FILE_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -106,96 +96,6 @@ const SIGNED_LINK_SHAPE = /^https:\/\/[^\s]+$/;
 const FILE_FORBIDDEN_CODE = 'SITE_MEMBERS_FILE_FORBIDDEN';
 const FILE_UNAVAILABLE_MESSAGE = 'This file is not available right now. Please try again.';
 const FILE_BUSY_MESSAGE = 'Too many tries. Please wait a while and try again.';
-
-interface Envelope {
-  success: boolean;
-  data: unknown;
-  error: { code: string; message: string } | null;
-}
-
-function fail(res: Response, status: number, code: string, message: string): void {
-  res.status(status).json({ success: false, data: null, error: { code, message } } satisfies Envelope);
-}
-
-function unavailable(res: Response): void {
-  fail(res, 503, 'MEMBERS_UNAVAILABLE', 'Sign-in is not available right now. Please try again.');
-}
-
-function isEnvelope(value: unknown): value is Envelope {
-  return !!value && typeof value === 'object' && typeof (value as { success?: unknown }).success === 'boolean';
-}
-
-function boundedString(value: unknown, maxLength: number): string | null {
-  return typeof value === 'string' && value.length > 0 && value.length <= maxLength ? value : null;
-}
-
-/** The site host this request was served on, without a port. Null when it is not a plain hostname. */
-function siteHost(req: Request): string | null {
-  const host = hostWithoutPort(req.headers.host);
-  return HOST_SHAPE.test(host) ? host : null;
-}
-
-interface UpstreamCall {
-  method: 'GET' | 'POST';
-  path:
-    | '/code' | '/verify' | '/session' | '/signout' | '/files/open'
-    | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'
-    | '/home'
-    | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
-    | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
-    | '/community/posts/report'
-    | '/forms/submit'
-    | '/agreements' | '/agreements/open' | '/agreements/sign';
-  host: string;
-  visitorIp: string | null;
-  visitorAgent?: string | null;
-  token?: string | null;
-  // Every route sends flat text except the form send, whose answers are one object of label → answer.
-  body?: Record<string, string | boolean | Record<string, unknown>>;
-}
-
-/**
- * One call to the app. Null means "not available": no secret configured, a network
- * failure, a timeout, or an answer that is not the agreed envelope.
- */
-async function callApp(call: UpstreamCall): Promise<{ status: number; envelope: Envelope; retryAfter: string | null } | null> {
-  const secret = process.env[SECRET_ENV];
-  if (!secret) return null;
-
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    accept: 'application/json',
-    [SECRET_HEADER]: secret,
-    [SITE_HOST_HEADER]: call.host,
-  };
-  if (call.visitorIp) headers[VISITOR_IP_HEADER] = call.visitorIp;
-  if (call.visitorAgent) headers[VISITOR_AGENT_HEADER] = call.visitorAgent;
-  if (call.token) headers[MEMBER_TOKEN_HEADER] = call.token;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
-  try {
-    const upstream = await fetch(`${getApiBaseUrl()}${APP_PATH}${call.path}`, {
-      method: call.method,
-      headers,
-      body: call.method === 'POST' ? JSON.stringify(call.body ?? {}) : undefined,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
-    const envelope: unknown = await upstream.json();
-    if (!isEnvelope(envelope)) {
-      console.warn(`[members] ${call.path} answered ${upstream.status} without the expected envelope`);
-      return null;
-    }
-    return { status: upstream.status, envelope, retryAfter: upstream.headers.get('retry-after') };
-  } catch (err) {
-    // The error name only (AbortError, TypeError, SyntaxError): a message could carry request detail.
-    console.warn(`[members] ${call.path} failed: ${err instanceof Error ? err.name : 'unknown error'}`);
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 function noStore(_req: Request, res: Response, next: NextFunction): void {
   res.set('Cache-Control', 'no-store');
@@ -272,16 +172,10 @@ function requireSameSiteJsonPost(req: Request, res: Response, next: NextFunction
   next();
 }
 
-function context(req: Request, res: Response): { host: string; visitorIp: string | null } | null {
-  const host = siteHost(req);
-  if (!host) {
-    fail(res, 400, 'INVALID_REQUEST', 'This request is not valid.');
-    return null;
-  }
-  return { host, visitorIp: resolveVisitorIp(req.socket.remoteAddress, req.headers['x-forwarded-for']) };
-}
-
 export const membersRouter = Router();
+
+// The new family owns its cookie guard, private headers and 8/16 KiB parsers before legacy middleware.
+membersRouter.use(memberDoorRouter);
 
 membersRouter.use('/_members', noStore, communityPrivate, requireSameSiteJsonPost, parseJsonBody);
 
