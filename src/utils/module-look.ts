@@ -61,7 +61,7 @@ const SECTION_KIND = /\bdata-section-kind=["']([a-z0-9-]+)["']/i;
 const CLASS_LIST = /\bclass=["']([^"']*)["']/i;
 const STYLE_BLOCK = /<style\b([^>]*)>([\s\S]*?)<\/style>/gi;
 /** Style blocks that are Alloro's own, not the site's: the Keystone layer, the Members fallback, this sheet. */
-const OWN_STYLE = /\bdata-(?:keystone-layer|alloro-members-default|alloro-community-default|alloro-module-look)\b/i;
+const OWN_STYLE = /\bdata-(?:keystone-layer|alloro-members-default|alloro-community-default|alloro-module-look|alloro-review-default)\b/i;
 const KIND_SELECTOR = /\[\s*data-section-kind\s*([~|^$*]?)=\s*["']?([a-z0-9-]+)["']?\s*(?:i\s*)?\]/gi;
 const ROOT_CLASS_SELECTOR = /\.(alloro-members|alloro-courses)(?![\w-])/g;
 /**
