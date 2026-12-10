@@ -89,6 +89,9 @@ const SECRET_ENV = 'SITE_MEMBERS_RENDERER_SECRET';
 const SECRET_HEADER = 'x-alloro-renderer-secret';
 const SITE_HOST_HEADER = 'x-alloro-site-host';
 const VISITOR_IP_HEADER = 'x-alloro-visitor-ip';
+// The visitor's browser name, sent only on an agreement signature so the signed copy records her browser.
+const VISITOR_AGENT_HEADER = 'x-alloro-visitor-agent';
+const VISITOR_AGENT_MAX_LENGTH = 512;
 const MEMBER_TOKEN_HEADER = 'x-alloro-member-token';
 
 const MAX_EMAIL_LENGTH = 320;
@@ -145,6 +148,7 @@ interface UpstreamCall {
     | '/agreements' | '/agreements/open' | '/agreements/sign';
   host: string;
   visitorIp: string | null;
+  visitorAgent?: string | null;
   token?: string | null;
   // Every route sends flat text except the form send, whose answers are one object of label → answer.
   body?: Record<string, string | boolean | Record<string, unknown>>;
@@ -165,6 +169,7 @@ async function callApp(call: UpstreamCall): Promise<{ status: number; envelope: 
     [SITE_HOST_HEADER]: call.host,
   };
   if (call.visitorIp) headers[VISITOR_IP_HEADER] = call.visitorIp;
+  if (call.visitorAgent) headers[VISITOR_AGENT_HEADER] = call.visitorAgent;
   if (call.token) headers[MEMBER_TOKEN_HEADER] = call.token;
 
   const controller = new AbortController();
@@ -737,7 +742,10 @@ async function forwardAgreementCall(
 ): Promise<void> {
   const ctx = context(req, res);
   if (!ctx) return;
-  const result = await callApp({ method: 'POST', path, ...ctx, token: readMemberToken(req.headers.cookie), body });
+  const agent = path === '/agreements/sign' ? (req.get('user-agent') ?? '').slice(0, VISITOR_AGENT_MAX_LENGTH) : '';
+  const result = await callApp({
+    method: 'POST', path, ...ctx, visitorAgent: agent || null, token: readMemberToken(req.headers.cookie), body,
+  });
   if (!result) {
     unavailable(res);
     return;

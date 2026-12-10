@@ -99,6 +99,7 @@ test('the list asks the app once with the secret, the site host and the session 
   assert.equal(call.headers['x-alloro-site-host'], SITE);
   assert.equal(call.headers['x-alloro-member-token'], TOKEN);
   assert.deepEqual(call.body, {});
+  assert.equal(call.headers['x-alloro-visitor-agent'], undefined, 'only the signature carries the browser');
 });
 
 test('open forwards only the lower-cased id', async () => {
@@ -119,9 +120,10 @@ test('open with an id that is not an id answers 404 without asking the app', asy
 
 test('sign forwards exactly id, hash, consent and the trimmed name', async () => {
   const res = await request('POST', '/_members/agreements/sign', {
-    headers: JSON_WRITE,
+    headers: { ...JSON_WRITE, 'user-agent': 'Mozilla/5.0 (Member Phone)' },
     body: { id: AGREEMENT_ID, documentSha256: HASH, hasConsented: true, typedName: '  Pat Rivera  ', signerAuth: 'email_link', drawnPng: 'x' },
   });
+  assert.equal(upstreamCalls[0].headers['x-alloro-visitor-agent'], 'Mozilla/5.0 (Member Phone)');
   assert.equal(res.status, 200);
   assertPrivate(res, 'sign');
   assert.equal(upstreamCalls[0].url, '/api/site-members-public/agreements/sign');
