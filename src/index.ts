@@ -16,6 +16,7 @@ import { membersRouter } from './routes/members';
 import { getDb } from './lib/db';
 import { closeRedis } from './lib/redis';
 import { wrapInLayout } from './templates/layout';
+import { resolveListenHost } from './lib/listenHost';
 
 const app = express();
 const localRuntime = process.env.ALLORO_WORKTREE_TEST_MODE === 'true';
@@ -55,6 +56,7 @@ app.get('*', siteRoute);
 
 // Global error handler — catches DB connection errors, etc.
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  void _next; // Express identifies error handlers by their four-argument arity.
   console.error('[Renderer Error]', err.message);
   const body = `
 <div style="text-align:center;padding:3rem 2rem;max-width:500px;">
@@ -64,7 +66,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).type('html').send(wrapInLayout('Error', body));
 });
 
-const server = app.listen(PORT, localRuntime ? '127.0.0.1' : '0.0.0.0', () => {
+const server = app.listen(PORT, resolveListenHost(process.env.RENDERER_BIND_HOST, localRuntime), () => {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Renderer listener missing.');
   if (localRuntime && process.env.ALLORO_RENDERER_READY_FILE) {
