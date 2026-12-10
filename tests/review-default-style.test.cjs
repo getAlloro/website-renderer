@@ -98,13 +98,23 @@ test('CSS comments that mention the managed section do not opt out', () => {
   assert.match(apply(html, pageWith(), null), STYLE);
 });
 
-test('a linked author stylesheet has priority over the default even in a named layer', () => {
+test('linked stylesheets leave action colors to the site and keep the review layout above the renderer reset', () => {
   const html = documentWith(SECTION, '<link href="/site-look.css" rel="stylesheet">');
   const result = apply(html, pageWith(), null);
-  assert.match(result, /<head><style data-alloro-review-default>@layer alloro-review-default \{/);
+  const [, css] = STYLE.exec(result);
+  const layerAt = css.indexOf('@layer alloro-review-default {');
+  assert.ok(layerAt > 0);
+  const layout = css.slice(0, layerAt);
+  const appearance = css.slice(layerAt);
+  assert.match(layout, /padding: clamp\(48px, 6vw, 80px\) 20px/);
+  assert.match(layout, /max-width: 44rem/);
+  assert.match(layout, /margin-inline: auto/);
+  assert.match(layout, /font-size: clamp\(32px, 4vw, 48px\)/);
+  assert.doesNotMatch(layout, /\b(?:background|color):/);
+  assert.doesNotMatch(appearance, /--alloro-review-label\s*:|(?:background:[^;]+;\s*)color:/);
+  assert.match(appearance, /\[data-review-page\] \{ background: #F7F5EF;\s*\}/);
   assert.equal(result.replace(STYLE, '').replace(MARK, ''), html);
   assert.match(result, /background: var\(--alloro-review-fill, transparent\)/);
-  assert.match(result, /color: var\(--alloro-review-label, #142D3B\)/);
   assert.match(result, /--alloro-review-fill: color\(from currentColor srgb-linear /);
   assert.doesNotMatch(result, /background: #142D3B/);
   const fonts = documentWith(SECTION, '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lora">');

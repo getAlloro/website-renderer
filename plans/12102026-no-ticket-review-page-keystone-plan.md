@@ -14,7 +14,7 @@ Follow the members default's single marked stylesheet and reuse the renderer's s
 
 ## Proposed approach
 
-Apply the default during public section-page assembly. Require the resolved path to be /review and a normalized stored section named review with the managed section root. Mark the actual opening tag in the response only, while the stored name is still associated with its HTML. Explicit inline review CSS opts out, and linked site stylesheets take precedence over the default even in a cascade layer. Keep the preferred fill when it contrasts with the resolved label. Where linked CSS sets a conflicting label, choose the readable neutral fill without overriding the site's label or its own fill. Outside browsers with relative color support, that linked-sheet fallback is an outline.
+Apply the default during public section-page assembly. Require the resolved path to be /review and a normalized stored section named review with the managed section root. Mark the actual opening tag in the response only, while the stored name is still associated with its HTML. Explicit inline review CSS opts out. Keep the linked-sheet case’s layout above the renderer resets without raising the appearance rules above linked author colors. Leave the linked action’s inherited text color intact. Keep the preferred fill when it contrasts with that resolved label. Where the label conflicts, choose a readable neutral fill without overriding a fill from the site's stylesheet. Outside browsers with relative color support, that linked-sheet fallback is an outline.
 
 ## Risk analysis
 

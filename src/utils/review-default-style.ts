@@ -113,7 +113,7 @@ function buttonColors(html: string, projectPrimary: string | null): { fill: stri
  * readable black or white fill against the actual label. Older browsers get
  * an outline so a partially overridden pair never leaves an opaque default fill.
  */
-function linkedFillRules(action: string, { fill, label }: ReturnType<typeof buttonColors>): string {
+function linkedFillRules(action: string, fill: string): string {
   const color = parseColor(fill)!;
   const fillLuminance = luminance(color);
   const minLightLabel = (fillLuminance + 0.05) * MIN_TEXT_CONTRAST - 0.05;
@@ -125,7 +125,6 @@ function linkedFillRules(action: string, { fill, label }: ReturnType<typeof butt
   return `
 @supports (background-color: color(from red srgb-linear r g b)) and (opacity: sign(1)) {
   ${action} {
-    --alloro-review-label: ${label};
     --alloro-review-label-luminance: calc(r * 0.2126 + g * 0.7152 + b * 0.0722);
     --alloro-review-keeps-fill: max(0, sign(${maxDarkLabel} - ${labelY}), sign(${labelY} - ${minLightLabel}));
     --alloro-review-fill: color(from currentColor srgb-linear ${channel(color.r)} ${channel(color.g)} ${channel(color.b)} / 1);
@@ -135,22 +134,18 @@ function linkedFillRules(action: string, { fill, label }: ReturnType<typeof butt
 `;
 }
 
-function reviewStyles(colors: ReturnType<typeof buttonColors>, hasOpaqueCss: boolean): string {
-  const column = `${REVIEW_ROOT} > :where(.container)`;
+function reviewSelectors(root: string) {
+  const column = `${root} > :where(.container)`;
   const content = `${column} > :where(.grid)`;
   const actions = `${content} > :where(.grid)`;
-  const action = `${actions} > :where(a[data-review-button]:not([hidden]))`;
-  const label = hasOpaqueCss ? `var(--alloro-review-label, ${INK})` : colors.label;
-  const fill = hasOpaqueCss ? 'var(--alloro-review-fill, transparent)' : colors.fill;
-  const outline = hasOpaqueCss
-    ? 'outline: 1px solid var(--alloro-review-edge, currentColor); outline-offset: -1px;'
-    : '';
+  return { root, column, content, actions, action: `${actions} > :where(a[data-review-button]:not([hidden]))` };
+}
+
+function reviewLayout({ root, column, content, actions, action }: ReturnType<typeof reviewSelectors>): string {
   return `
-${REVIEW_ROOT} {
+${root} {
   box-sizing: border-box;
   padding: clamp(48px, 6vw, 80px) 20px;
-  background: ${PAPER};
-  color: ${INK};
   font-family: var(--font-body, inherit);
   text-align: left;
 }
@@ -161,31 +156,62 @@ ${column} {
 ${content}, ${actions} { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 ${actions} { gap: 12px; margin-top: 8px; }
 ${content} > :where(h1) {
-  margin: 0; color: inherit; font-size: clamp(32px, 4vw, 48px); line-height: 1.15;
+  margin: 0; font-size: clamp(32px, 4vw, 48px); line-height: 1.15;
   overflow-wrap: anywhere;
 }
 :where(${content}) > h1 { font-family: var(--font-heading, var(--font-display, Georgia, serif)); }
 ${content} > :where(p) {
-  margin: 0; color: inherit; font-size: clamp(16px, 2vw, 18px); line-height: 1.55;
+  margin: 0; font-size: clamp(16px, 2vw, 18px); line-height: 1.55;
   overflow-wrap: anywhere;
 }
 ${action} {
   box-sizing: border-box; display: flex; align-items: center; justify-content: center;
   justify-self: stretch; min-width: 0; max-width: 100%; min-height: 44px; padding: 10px 16px;
-  border: 1px solid ${hasOpaqueCss ? 'transparent' : colors.edge}; border-radius: 0;
-  ${outline}
-  background: ${fill}; color: ${label};
-  font: inherit; font-weight: 600; line-height: 1.4; text-align: center;
-  white-space: normal; overflow-wrap: anywhere; text-decoration: none;
+  line-height: 1.4; text-align: center;
+  white-space: normal; overflow-wrap: anywhere;
 }
-${action}:hover { background: ${fill}; color: ${label}; text-decoration: underline; }
-${action}:focus-visible { outline: 3px solid ${INK}; outline-offset: 3px; background: ${fill}; color: ${label}; }
 @media (min-width: 48rem) {
-  ${REVIEW_ROOT} { padding-inline: 32px; }
+  ${root} { padding-inline: 32px; }
   ${action} { justify-self: start; }
 }
-${hasOpaqueCss ? linkedFillRules(action, colors) : ''}
 `;
+}
+
+function reviewAppearance(
+  { root, content, action }: ReturnType<typeof reviewSelectors>,
+  colors: ReturnType<typeof buttonColors>,
+  hasOpaqueCss: boolean,
+): string {
+  // A linked fill can depend on the site's inherited label. Keep that inheritance
+  // intact and adjust only our own fill, never the label or a fill from the site.
+  const label = hasOpaqueCss ? '' : `color: ${colors.label};`;
+  const fill = hasOpaqueCss ? 'var(--alloro-review-fill, transparent)' : colors.fill;
+  const outline = hasOpaqueCss
+    ? 'outline: 1px solid var(--alloro-review-edge, currentColor); outline-offset: -1px;'
+    : '';
+  return `
+${root} { background: ${PAPER}; ${hasOpaqueCss ? '' : `color: ${INK};`} }
+${content} > :where(h1, p) { color: ${hasOpaqueCss ? INK : 'inherit'}; }
+${action} {
+  border: 1px solid ${hasOpaqueCss ? 'transparent' : colors.edge}; border-radius: 0;
+  ${outline}
+  background: ${fill}; ${label}
+  font-family: inherit; font-size: inherit; font-weight: 600; text-decoration: none;
+}
+${action}:hover { background: ${fill}; ${label} text-decoration: underline; }
+${action}:focus-visible { outline: 3px solid ${INK}; outline-offset: 3px; background: ${fill}; ${label} }
+${hasOpaqueCss ? linkedFillRules(action, colors.fill) : ''}
+`;
+}
+
+function reviewStyles(colors: ReturnType<typeof buttonColors>, hasOpaqueCss: boolean): string {
+  const selectors = reviewSelectors(REVIEW_ROOT);
+  if (!hasOpaqueCss) return reviewLayout(selectors) + reviewAppearance(selectors, colors, false);
+
+  // The renderer's Tailwind resets and container utility must not win over the
+  // review layout. Its selectors stay light so later site rules can override it.
+  const layout = reviewLayout(reviewSelectors(`section:where(${REVIEW_ROOT})`));
+  return layout + `@layer alloro-review-default {${reviewAppearance(selectors, colors, true)}}`;
 }
 
 /** Add the default only to the marked section, and leave custom inline review styles alone. */
@@ -199,6 +225,6 @@ export function withReviewDefaultStyle(
   if (hasReviewStyle(site, review.root)) return html.replace(review.markedRoot, () => review.root);
   const hasOpaqueCss = hasLinkedStyle(html, site.ownCss);
   const css = reviewStyles(buttonColors(html, projectPrimary), hasOpaqueCss);
-  const style = `<style ${STYLE_ATTRIBUTE}>${hasOpaqueCss ? `@layer alloro-review-default {${css}}` : css}</style>`;
+  const style = `<style ${STYLE_ATTRIBUTE}>${css}</style>`;
   return HEAD_OPEN.test(html) ? html.replace(HEAD_OPEN, (head) => head + style) : style + html;
 }
