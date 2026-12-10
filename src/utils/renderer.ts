@@ -399,8 +399,13 @@ export function renderPage(
     ].join('\n');
   }
 
+  // Blank projects use only the slot; supply the document needed by existing
+  // metadata, snippet and form-script injection. Configured layouts stay intact.
+  const documentWrapper = wrapper.trim() === '{{slot}}'
+    ? '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>{{slot}}</body></html>'
+    : wrapper;
   // Strip any baked-in form handler scripts from the wrapper before assembly
-  const cleanWrapper = wrapper.replace(
+  const cleanWrapper = documentWrapper.replace(
     /<script data-alloro-form-handler>[\s\S]*?<\/script>/gi,
     ''
   );
