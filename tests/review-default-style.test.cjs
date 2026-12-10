@@ -121,6 +121,20 @@ test('linked stylesheets leave action colors to the site and keep the review lay
   assert.doesNotMatch(apply(fonts, pageWith(), null), /@layer alloro-review-default/);
 });
 
+test('a linked author layer can override the 44px action minimum on Meridian and Keystone', () => {
+  const keystone = '<style data-keystone-layer="test">@scope ([data-keystone]) {.section{padding:2rem}}</style>';
+  const authorLink = '<link href="/author-review.css" rel="stylesheet">';
+  const cases = [[SECTION, ''], [SECTION.replace('v2-meridian', 'v2-keystone'), keystone]];
+  for (const [section, template] of cases) {
+    const html = documentWith(section, template + authorLink);
+    const [, css] = STYLE.exec(apply(html, pageWith(section), null));
+    const layerAt = css.indexOf('@layer alloro-review-default {');
+    assert.ok(layerAt > 0);
+    assert.doesNotMatch(css.slice(0, layerAt), /min-height:/);
+    assert.match(css.slice(layerAt), /a\[data-review-button\]:not\(\[hidden\]\)\) \{\s*min-height: 44px;/);
+  }
+});
+
 test('the marker follows leading HTML comments even when they contain an exact copy of the root tag', () => {
   const comment = `<!-- Saved example ${ROOT} -->\n`;
   const stored = [{ name: 'review', content: comment + SECTION }];

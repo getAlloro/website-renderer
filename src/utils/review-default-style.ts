@@ -166,7 +166,7 @@ ${content} > :where(p) {
 }
 ${action} {
   box-sizing: border-box; display: flex; align-items: center; justify-content: center;
-  justify-self: stretch; min-width: 0; max-width: 100%; min-height: 44px; padding: 10px 16px;
+  justify-self: stretch; min-width: 0; max-width: 100%; padding: 10px 16px;
   line-height: 1.4; text-align: center;
   white-space: normal; overflow-wrap: anywhere;
 }
@@ -189,10 +189,12 @@ function reviewAppearance(
   const outline = hasOpaqueCss
     ? 'outline: 1px solid var(--alloro-review-edge, currentColor); outline-offset: -1px;'
     : '';
+  // Keep the default target size in the cascade layer with author-overridable styles.
   return `
 ${root} { background: ${PAPER}; ${hasOpaqueCss ? '' : `color: ${INK};`} }
 ${content} > :where(h1, p) { color: ${hasOpaqueCss ? INK : 'inherit'}; }
 ${action} {
+  min-height: 44px;
   border: 1px solid ${hasOpaqueCss ? 'transparent' : colors.edge}; border-radius: 0;
   ${outline}
   background: ${fill}; ${label}
