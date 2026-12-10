@@ -8,7 +8,7 @@ const APP_PATH = '/api/site-members-public';
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const HOST_SHAPE = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 export type MemberDoorPath = '/events/read' | '/events/reserve' | '/events/checkout' | '/events/waitlist'
-  | '/events/list' | '/bookings/config' | '/bookings/slots' | '/bookings/requests';
+  | '/events/list' | '/bookings/config' | '/bookings/slots' | '/bookings/requests' | '/bookings/intake-link';
 
 // Must match the header and env names in the app's config/siteMembers.ts.
 const SECRET_ENV = 'SITE_MEMBERS_RENDERER_SECRET';
@@ -62,6 +62,8 @@ export interface UpstreamCall {
   host: string;
   visitorIp: string | null;
   visitorAgent?: string | null;
+  /** Actual browser Origin, only after the fixed member intake route validates it. */
+  origin?: string;
   token?: string | null;
   // Legacy payloads retain their types; new door inputs are separately whitelisted and typed.
   body?: Record<string, string | boolean | Record<string, unknown>> | MemberDoorBody;
@@ -84,6 +86,7 @@ export async function callApp(call: UpstreamCall): Promise<{ status: number; env
   if (call.visitorIp) headers[VISITOR_IP_HEADER] = call.visitorIp;
   if (call.visitorAgent) headers[VISITOR_AGENT_HEADER] = call.visitorAgent;
   if (call.token) headers[MEMBER_TOKEN_HEADER] = call.token;
+  if (call.origin) headers.origin = call.origin;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -141,7 +144,8 @@ export async function forwardMemberCall(req: Request, res: Response, path: Membe
   if (!token) return;
   const ctx = context(req, res);
   if (!ctx) return;
-  const result = await callApp({ method: 'POST', path, ...ctx, token, body });
+  const origin = path === '/bookings/intake-link' && typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const result = await callApp({ method: 'POST', path, ...ctx, token, body, ...(origin ? { origin } : {}) });
   if (!result || !isCompleteEnvelope(result.envelope)) { unavailable(res); return; }
   if (result.retryAfter && /^[0-9]{1,6}$/.test(result.retryAfter)) res.set('Retry-After', result.retryAfter);
   res.status(result.status).json(result.envelope);

@@ -13,6 +13,8 @@ const BOOKING_WEBSITE_MAX = 200;
 const BOOKING_ID_MAX = 2_147_483_647;
 const BOOKING_PHONE_MAX = 50;
 const BOOKING_NOTE_MAX = 2000;
+const INTAKE_PASS_MAX = 600;
+const INTAKE_RETURN_PATH = /^\/(?!\/)[^\s#\\]{0,299}$/;
 
 type TicketLine = { ticketTypeId: string; quantity: number };
 type EventExtras = { formToken: string; answers?: Record<string, string>; website?: string };
@@ -21,9 +23,10 @@ type EventWaitlistInput = EventExtras & { slug: string; ticketTypeId: string; qu
 type BookingSlotsInput = { serviceId: number; locationId?: number; staffId?: number; from: string; to: string };
 type BookingRequestInput = {
   attemptId: string; serviceId: number; locationId?: number | null; staffId?: number | null;
-  startsAt: string; phone?: string | null; note?: string | null; formToken: string; website?: string;
+  startsAt: string; phone?: string | null; note?: string | null; formToken: string; website?: string; intakePass?: string;
 };
-export type MemberDoorBody = Record<string, never> | { slug: string } | EventSignupInput | EventWaitlistInput | BookingSlotsInput | BookingRequestInput;
+type BookingIntakeInput = { serviceId: number; returnPath?: string; formToken: string; website?: string };
+export type MemberDoorBody = Record<string, never> | { slug: string } | EventSignupInput | EventWaitlistInput | BookingSlotsInput | BookingRequestInput | BookingIntakeInput;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -117,6 +120,25 @@ export function parseBookingRequest(value: unknown): BookingRequestInput | null 
     const normalized = field === 'phone' ? supplied.trim() : supplied;
     if (!isTextWithinLimit(normalized, maximum)) return null;
     result[field] = normalized;
+  }
+  if (value.website !== undefined) {
+    if (!isTextWithinLimit(value.website, BOOKING_WEBSITE_MAX)) return null;
+    result.website = value.website;
+  }
+  if (value.intakePass !== undefined) {
+    if (!isTextWithinLimit(value.intakePass, INTAKE_PASS_MAX, 1)) return null;
+    result.intakePass = value.intakePass;
+  }
+  return result;
+}
+
+export function parseBookingIntake(value: unknown): BookingIntakeInput | null {
+  if (!isRecord(value) || !isPositiveInteger(value.serviceId, BOOKING_ID_MAX)
+    || !isTextWithinLimit(value.formToken, FORM_TOKEN_MAX, 1)) return null;
+  const result: BookingIntakeInput = { serviceId: value.serviceId, formToken: value.formToken };
+  if (value.returnPath !== undefined) {
+    if (typeof value.returnPath !== 'string' || !INTAKE_RETURN_PATH.test(value.returnPath)) return null;
+    result.returnPath = value.returnPath;
   }
   if (value.website !== undefined) {
     if (!isTextWithinLimit(value.website, BOOKING_WEBSITE_MAX)) return null;

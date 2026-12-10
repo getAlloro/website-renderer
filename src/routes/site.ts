@@ -27,6 +27,7 @@ import { GENERATION_READY_HEADER } from '../utils/generation-readiness';
 import { resolveMenus } from '../services/menu.service';
 import { resolveReviewBlocks } from '../services/review.service';
 import { resolveFormBlocks } from '../services/form.service';
+import { resolveBookingBlockAudience } from '../services/booking-block.service';
 import { resolveShopBlocks } from '../services/shopblock.service';
 import { resolveRedirect as resolveRedirectForProject } from '../services/redirect.service';
 import { resolveMemberGate, resolvePostGate, forceNoindex } from '../services/member-access.service';
@@ -199,6 +200,7 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
 
   // Resolve {{ form_block id='uuid' }} shortcodes (published form markup)
   html = await resolveFormBlocks(html, project.id);
+  html = await resolveBookingBlockAudience(html, project);
 
   // Inject page-level SEO meta tags (replaces or adds to wrapper).
   // The serving context makes canonical/og:url self-derived and always
@@ -241,6 +243,7 @@ async function assembleArtifactHtml(project: Project, page: Page, servingHost: s
   // Serve the React app's index.html as-is — no wrapper, header, or footer.
   // Only inject SEO meta tags and code snippets into the existing HTML structure.
   let html = await fetchArtifactIndexHtml(page.artifact_s3_prefix);
+  html = await resolveBookingBlockAudience(html, project);
 
   // Inject SEO meta tags (canonical/og:url self-derived from serving context)
   const seoData = page.seo_data as SeoData | null;
@@ -415,6 +418,7 @@ export async function assembleResolvedSinglePostHtml(
 
   // Resolve {{ form_block id='uuid' }} shortcodes (published form markup)
   html = await resolveFormBlocks(html, project.id);
+  html = await resolveBookingBlockAudience(html, project);
 
   // Inject post-level SEO meta tags (canonical/og:url self-derived)
   const postSeoData = post.seo_data as SeoData | null;

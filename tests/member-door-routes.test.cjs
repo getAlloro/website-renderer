@@ -219,3 +219,45 @@ test('implicit HEAD requests are unknown paths rather than additional cookie-gat
   const res = await request('HEAD', '/_members/events/workshop', undefined, headers);
   assert.equal(res.status, 404); privateAnswer(res); assert.equal(calls.length, 0);
 });
+
+
+test('member booking intake uses the fixed private path and validated actual Origin with its renderer port', async () => {
+  const localHost = 'audience.localhost:49123';
+  const body = { serviceId: 23, returnPath: '/members/book?step=time', formToken: 'issued-token', website: '' };
+  const res = await request('POST', '/_members/bookings/intake-link', { ...body, email: 'forged@example.test', offer: { kind: 'store_product', id: UUID }, origin: 'https://evil.test' },
+    { ...HEADERS, host: localHost, origin: `http://${localHost}` });
+  assert.equal(res.status, 200); privateAnswer(res); assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/api/site-members-public/bookings/intake-link');
+  assert.deepEqual(calls[0].body, body); assert.equal(calls[0].headers.origin, `http://${localHost}`);
+  assert.equal(calls[0].headers['x-alloro-site-host'], 'audience.localhost');
+});
+
+test('member booking intake refuses absent Origin, wrong method, malformed input and oversized bodies without an app call', async () => {
+  const body = { serviceId: 23, formToken: 'issued-token' };
+  const missing = await request('POST', '/_members/bookings/intake-link', body, { ...HEADERS, origin: undefined });
+  assert.equal(missing.status, 403); privateAnswer(missing);
+  for (const bad of [{ ...body, serviceId: '23' }, { ...body, returnPath: '//evil.test' }, { ...body, returnPath: '/bad#fragment' }, { ...body, formToken: '' }, { ...body, website: 'x'.repeat(201) }]) {
+    const res = await request('POST', '/_members/bookings/intake-link', bad); assert.equal(res.status, 400); privateAnswer(res);
+  }
+  for (const method of ['GET', 'HEAD', 'PUT']) {
+    const res = await request(method, '/_members/bookings/intake-link'); assert.equal(res.status, 404); privateAnswer(res);
+  }
+  const huge = await request('POST', '/_members/bookings/intake-link', { ...body, padding: 'x'.repeat(8192) });
+  assert.equal(huge.status, 413); privateAnswer(huge); assert.equal(calls.length, 0);
+});
+
+test('member booking request retains only a bounded named native intake pass', async () => {
+  for (const pass of ['signed.native-pass', 'p'.repeat(600)]) {
+    const res = await request('POST', '/_members/bookings/requests', { ...booking, intakePass: pass });
+    assert.equal(res.status, 200); assert.equal(calls.at(-1).body.intakePass, pass);
+  }
+  const count = calls.length;
+  for (const pass of ['', 'p'.repeat(601), 17, null, ['token']]) {
+    const res = await request('POST', '/_members/bookings/requests', { ...booking, intakePass: pass });
+    assert.equal(res.status, 400); privateAnswer(res);
+  }
+  assert.equal(calls.length, count);
+  const legacy = await request('POST', '/_members/bookings/requests', booking);
+  assert.equal(legacy.status, 200); assert.equal(calls.at(-1).body.intakePass, undefined);
+  assert.equal(calls.at(-1).headers.origin, undefined);
+});
