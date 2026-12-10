@@ -11,6 +11,14 @@ const MEMBER_FORM_SEND_PATH = '/_members/forms/submit';
 const MEMBER_FORM_SIGN_IN_MESSAGE = 'This form is for members. Sign in to send it.';
 const MEMBER_FORM_FORBIDDEN_MESSAGE = 'Your membership does not include this form.';
 
+// Photos on a form (getAlloro/alloro plans/12102026-form-photo-upload). The limits mirror the app's
+// src/config/formPhotoUploads.ts; the app is the real check and answers 413/415/400 with a message.
+// The words go into the script inside single quotes, so they must never contain a quote or a backslash.
+const FORM_PHOTO_MAX_FILES = 5;
+const FORM_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+const FORM_PHOTO_LIMIT_MESSAGE = 'You can attach up to 5 photos, 10 MB each.';
+const FORM_PHOTO_MEMBERS_MESSAGE = 'Photos cannot be sent with this members form yet. Remove them and send again.';
+
 /**
  * Generates an inline <script> that auto-intercepts all forms on the page
  * and POSTs their contents to the Alloro form-submission API.
@@ -77,6 +85,12 @@ function buildFormScript(projectId: string, apiBase: string): string {
     a.textContent='Sign in';a.style.textDecoration='underline';
     note.appendChild(a);
   }
+  // A plain message under the form, in the same place as the members note: why the photos were not sent.
+  function alloroFormNote(form,text){
+    var note=form.querySelector('[data-alloro-form-note]');
+    if(!note){note=document.createElement('p');note.setAttribute('data-alloro-form-note','');note.setAttribute('role','alert');note.style.cssText='margin-top:8px;font-size:14px;line-height:1.5;color:#b91c1c;';form.appendChild(note);}
+    note.textContent=text;
+  }
   document.addEventListener('DOMContentLoaded',function(){
     var API='${apiBase}';
     var PID='${projectId}';
@@ -110,11 +124,14 @@ function buildFormScript(projectId: string, apiBase: string): string {
         var formName=form.getAttribute('data-form-name')||form.getAttribute('name')||'Contact Form';
         var formType=form.getAttribute('data-form-type')||'contact';
         var contents={};
+        var files=[];
         var inputs=form.querySelectorAll('input,select,textarea');
         inputs.forEach(function(el){
           // Skip only our own spam trap. Drawn dropdowns and date pickers hide their real field
           // with tabIndex -1, so a tabIndex rule would drop the visitor's answer.
           if(el===hp||el.type==='submit'||el.type==='hidden'||el.type==='button')return;
+          // A photo field sends its files, never its text value (the browser's fake path).
+          if(el.type==='file'){if(el.files){for(var fi=0;fi<el.files.length;fi++){files.push(el.files[fi]);}}return;}
           var label=el.getAttribute('data-label')||el.getAttribute('name')||el.getAttribute('placeholder')||'';
           if(!label)return;
           if(el.type==='checkbox'){
@@ -137,6 +154,11 @@ function buildFormScript(projectId: string, apiBase: string): string {
         });
         var btn=form.querySelector('button[type="submit"],input[type="submit"]');
         var origText=btn?btn.textContent:'';
+        // Photos over the limit, or photos on a members form (whose send path takes no files yet), are not
+        // sent at all: the visitor sees why, and nothing reaches the app.
+        var _big=false;for(var fj=0;fj<files.length;fj++){if(files[fj].size>${FORM_PHOTO_MAX_BYTES}){_big=true;}}
+        if(files.length>${FORM_PHOTO_MAX_FILES}||_big){alloroFormNote(form,'${FORM_PHOTO_LIMIT_MESSAGE}');return;}
+        if(files.length&&form.getAttribute('${FORM_MEMBERS_ONLY_ATTRIBUTE}')==='true'){alloroFormNote(form,'${FORM_PHOTO_MEMBERS_MESSAGE}');return;}
         if(btn){btn.disabled=true;btn.textContent='Sending...';}
         var payload={projectId:PID,formName:formName,formType:formType,contents:contents,_hp:hp.value,_ts:_ts,_jsc:_jsc};
         if(_ft&&_ft.r){payload.first_touch_referrer=_ft.r;}
@@ -155,11 +177,17 @@ function buildFormScript(projectId: string, apiBase: string): string {
           if(payload.utm_source){_m.utm_source=payload.utm_source;}
           payload=_m;
         }
-        fetch(_url,{
-          method:'POST',
-          headers:{'Content-Type':'application/json'},
-          body:JSON.stringify(payload)
-        })
+        // A form with a chosen photo sends multipart: the answers as JSON in one contents field, each photo
+        // under files, and the other fields as text. The browser sets the multipart header itself.
+        // Every form without a photo sends JSON exactly as before.
+        var _req={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)};
+        if(files.length){
+          var _fd=new FormData();
+          Object.keys(payload).forEach(function(k){_fd.append(k,k==='contents'?JSON.stringify(payload.contents):String(payload[k]));});
+          files.forEach(function(f){_fd.append('files',f,f.name);});
+          _req={method:'POST',body:_fd};
+        }
+        fetch(_url,_req)
         .then(function(r){
           if(r.ok)return r.json();
           // A refused sender gets a plain message instead of the error button. The public route also refuses
@@ -168,6 +196,10 @@ function buildFormScript(projectId: string, apiBase: string): string {
             var c=j&&j.error&&j.error.code;
             if(r.status===401||c==='FORM_MEMBERS_ONLY')throw {alloroMembers:'signin'};
             if(c==='SITE_MEMBERS_FORM_FORBIDDEN')throw {alloroMembers:'forbidden'};
+            // A refused photo (too large, too many, not a photo): the app's own words, under the form.
+            if(c==='FORM_FILE_TOO_LARGE'||c==='FORM_TOO_MANY_FILES'||c==='FORM_FILE_TYPE_NOT_ALLOWED'||c==='FORM_UPLOAD_INVALID'){
+              throw {alloroNote:String(j.error.message||'${FORM_PHOTO_LIMIT_MESSAGE}')};
+            }
             throw new Error('fail');
           });
         })
@@ -181,6 +213,11 @@ function buildFormScript(projectId: string, apiBase: string): string {
           if(err&&err.alloroMembers){
             if(btn){btn.disabled=false;btn.textContent=origText;}
             alloroMembersNote(form,err.alloroMembers);
+            return;
+          }
+          if(err&&err.alloroNote){
+            if(btn){btn.disabled=false;btn.textContent=origText;}
+            alloroFormNote(form,err.alloroNote);
             return;
           }
           if(btn){btn.textContent='Error \\u2014 Try Again';btn.style.backgroundColor='#dc2626';}
