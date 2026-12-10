@@ -198,3 +198,36 @@ test('post-reload health retries the complete check and refuses persistent failu
   await assert.rejects(waitForHttpsHealth(async () => { calls += 1; throw new Error('persistent unhealthy TLS/API/proxy'); }, async () => { pauses += 1; }), /persistent unhealthy/);
   assert.equal(calls, 10); assert.equal(pauses, 9);
 });
+
+
+test('release upgrade replaces only the owned old renderer and verifies the new executable after readiness', async () => {
+  const { DEV, releaseDirectory } = await config; const { startOwnedRelease } = await deploy;
+  const old = releaseDirectory('b'.repeat(40)); const next = releaseDirectory(SHA); const calls = [];
+  const item = cwd => ({ name: DEV.process, pm2_env: { pm_cwd: cwd, pm_exec_path: `${cwd}/dev-runtime.cjs` } });
+  let active = item(old); let ready = false;
+  await startOwnedRelease(next, () => active, (command, args) => {
+    calls.push([command, ...args]); if (args[0] === 'delete') active = null; else active = item(next);
+  }, async () => { ready = true; });
+  assert.equal(ready, true); assert.deepEqual(calls.map(call => call.slice(0, 3)), [['pm2', 'delete', DEV.process], ['pm2', 'startOrRestart', `${next}/dev-process.json`]]);
+  assert.equal(active.pm2_env.pm_exec_path, `${next}/dev-runtime.cjs`);
+});
+
+test('same-release repetition restarts without deleting or duplicating the owned process', async () => {
+  const { DEV, releaseDirectory } = await config; const { startOwnedRelease } = await deploy;
+  const release = releaseDirectory(SHA); const active = { name: DEV.process, pm2_env: { pm_cwd: release, pm_exec_path: `${release}/dev-runtime.cjs` } }; const commands = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) await startOwnedRelease(release, () => active, (_command, args) => commands.push(args[0]), async () => {});
+  assert.deepEqual(commands, ['startOrRestart', 'startOrRestart']);
+});
+
+test('an unowned process is refused before any release command', async () => {
+  const { releaseDirectory } = await config; const { startOwnedRelease } = await deploy; const commands = [];
+  await assert.rejects(startOwnedRelease(releaseDirectory(SHA), () => ({ name: 'other-app', pm2_env: { pm_cwd: '/unowned', pm_exec_path: '/unowned/index.js' } }), (...args) => commands.push(args), async () => {}), /not owned/);
+  assert.deepEqual(commands, []);
+});
+
+test('retained old PM2 cwd/script refuses success after readiness', async () => {
+  const { DEV, releaseDirectory } = await config; const { startOwnedRelease } = await deploy;
+  const old = releaseDirectory('b'.repeat(40)); const active = { name: DEV.process, pm2_env: { pm_cwd: old, pm_exec_path: `${old}/dev-runtime.cjs` } }; let ready = false;
+  await assert.rejects(startOwnedRelease(releaseDirectory(SHA), () => active, () => {}, async () => { ready = true; }), /exact reviewed release/);
+  assert.equal(ready, true);
+});

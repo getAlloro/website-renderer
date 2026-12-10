@@ -163,7 +163,8 @@ async function inspect() {
   const env = environment(); const own = ownedProcess();
   await requireOwnedOrFreePort(own); await health(); await verifyDatabase(env);
   return { host: DEV.host, api: DEV.appOrigin, database: 'verified-dev-read-only', bindHost: DEV.bindHost,
-    port: DEV.port, process: DEV.process, pid: own?.pid || null, status: own?.pm2_env?.status || 'not-installed', current: currentTarget() };
+    port: DEV.port, process: DEV.process, pid: own?.pid || null, status: own?.pm2_env?.status || 'not-installed',
+    runningRelease: own?.pm2_env?.pm_cwd || null, current: currentTarget() };
 }
 
 /** No waiver list: every failing file/title/assertion must reproduce on the exact direct parent. */
@@ -300,14 +301,22 @@ export async function waitForHttpsHealth(check, pause = () => new Promise(resolv
   }
 }
 
+/** PM2 restart retains an old absolute script; replace only this owned process when upgrading. */
+export async function startOwnedRelease(release, inspect = ownedProcess, execute = run, ready = waitForOwnedListener) {
+  const exact = item => item?.pm2_env?.pm_cwd === release && item?.pm2_env?.pm_exec_path === `${release}/dev-runtime.cjs`;
+  const previous = inspect(); assertOwnedProcess(previous);
+  if (previous && !exact(previous)) execute('pm2', ['delete', DEV.process]);
+  execute('pm2', ['startOrRestart', `${release}/dev-process.json`, '--only', DEV.process, '--update-env']);
+  await ready();
+  const active = inspect(); assertOwnedProcess(active);
+  refuse(exact(active), 'Dev renderer did not select the exact reviewed release.');
+}
+
 /** Injectable service boundaries let regressions exercise every late failure without touching a server. */
 export async function startManagedRuntime(commit, release, env, state, io = {
   save: value => json(STATE, value),
   runtime: () => installText(`${JSON.stringify(runtimeEnvironment(env), null, 2)}\n`, DEV.runtimeEnv, '600', 'ubuntu'),
-  renderer: async () => {
-    run('pm2', ['startOrRestart', `${release}/dev-process.json`, '--only', DEV.process, '--update-env']);
-    await waitForOwnedListener();
-  },
+  renderer: () => startOwnedRelease(release),
   configure: () => applyManagedConfiguration(state),
   app: () => run('pm2', ['reload', 'signals-backend', '--update-env']),
   apache: () => run('sudo', ['-n', 'systemctl', 'reload', 'apache2']),

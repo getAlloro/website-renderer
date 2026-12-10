@@ -2,7 +2,7 @@
 
 This adapter restores `https://audit-dev.getalloro.com` on the **dev server only**. It never deploys
 production, changes DNS, or writes database rows. It preserves the existing production listener default.
-Canonical intent: Alloro `plans/12102026-members-only-events-and-booking/spec.html`, Rev 4 (P0) and Revs 6–7 (P0-C).
+Canonical intent: Alloro `plans/12102026-members-only-events-and-booking/spec.html`, Rev 4 (P0) and Revs 6–7 (P0-C) and Rev 8 (P0-U).
 
 The only mutable targets are `/var/www/alloro-dev-renderer/`, `/etc/alloro/dev-renderer.env`, the
 `SITE_RENDERER_IP` assignment in `/etc/alloro/dev.env`, and the existing Apache file
@@ -32,7 +32,11 @@ ownership, then runs npm ci, the TypeScript build and all discovered `.test.cjs`
 configuration it saves a private baseline. `start` checks again, starts only the named owned process,
 changes only the dev renderer-IP setting, tests Apache configuration before a graceful reload, and
 atomically activates the release link. Repeating the commands never duplicates the process or baseline.
-No option accepts an arbitrary host, database, port or config target.
+PM2 can retain the old executable when its process name stays the same. An upgrade therefore verifies
+ownership, removes only the named renderer when its cwd/script differs, and starts the reviewed process
+configuration. Same-release repetition uses restart. After listener readiness, the actual PM2 cwd and
+script must both equal the reviewed release before recording success. `inspect` reports `runningRelease`
+separately from the current symlink. No option accepts an arbitrary host, database, port or config target.
 
 If the full renderer suite fails, there is no permanent skip list. The adapter extracts/builds the
 exact reviewed commit's direct parent under its owned `baselines/` directory and reruns only the
