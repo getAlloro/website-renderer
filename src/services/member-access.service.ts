@@ -5,14 +5,9 @@
  * function. The renderer never inserts, updates or deletes here: the Alloro app
  * owns these tables.
  *
- * Nothing in this file is cached in Redis. A session or an access change must take
- * effect on the next request. The only memo is an in-process, 60-second "does this
- * site have any members-only path at all" flag, used ONLY for sites whose members
- * switch is off, so that an ordinary site pays no query per request.
- *
- * The tables ship in a separate (app-side) deploy. If they are not there yet the
- * query fails with undefined-table (42P01); that is treated as "nothing is gated"
- * and logged once per process.
+ * Page rules are read fresh, even with Members off, and schema/read failures never
+ * become public access. Deploy the additive app schema before this reader.
+ * The existing post memo and session/post missing-table policies remain separate.
  */
 
 import crypto from 'crypto';
@@ -50,7 +45,7 @@ async function withMissingTablesAs<T>(fallback: T, run: () => Promise<T>): Promi
     if (!isMissingTableError(err)) throw err;
     if (!missingTablesWarned) {
       missingTablesWarned = true;
-      console.warn('[members] site member tables are not present yet (42P01); treating every page as not members-only');
+      console.warn('[members] session/post member tables are not present yet (42P01); using the existing lookup fallback');
     }
     return fallback;
   }
@@ -123,6 +118,13 @@ export function decideGate(input: GateInput): GateDecision {
   return input.access.groupIds.some((groupId) => memberGroups.has(groupId)) ? 'allow' : 'forbidden';
 }
 
+/** Pages can require a surviving group binding; posts retain their legacy empty-group rule. */
+export function decidePageGate(input: Omit<GateInput, 'access'> & { access: MemberPageAccess | null }): GateDecision {
+  const decision = decideGate(input);
+  return decision === 'allow' && input.access?.requireGroups && input.access.groupIds.length === 0
+    ? 'forbidden' : decision;
+}
+
 /** SHA-256 of the raw cookie token, hex. This is what site_member_sessions.token_hash stores. */
 export function hashSessionToken(token: string): string {
   return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
@@ -143,59 +145,22 @@ export function forceNoindex(html: string): string {
 // Lookups (read-only)
 // ---------------------------------------------------------------------------
 
-interface AccessRow {
+interface PageAccessRow {
   id: string;
   path: string;
+  require_groups: boolean;
+  group_id: string | null;
 }
 
-async function loadAccessRows(projectId: string): Promise<AccessRow[]> {
-  return withMissingTablesAs<AccessRow[]>([], async () => {
-    const rows: AccessRow[] = await getDb()(ACCESS_TABLE).where({ project_id: projectId }).select('id', 'path');
-    return rows;
-  });
-}
-
-const anyAccessMemo = new Map<string, { hasAny: boolean; expiresAt: number }>();
-
-/**
- * True when the site has at least one members-only path. Memoised in this process
- * for 60 seconds per site; never stored in Redis.
- */
-export async function hasAnyPageAccess(projectId: string, now: number = Date.now()): Promise<boolean> {
-  const memo = anyAccessMemo.get(projectId);
-  if (memo && memo.expiresAt > now) return memo.hasAny;
-
-  const hasAny = await withMissingTablesAs(false, async () => {
-    const row = await getDb()(ACCESS_TABLE).where({ project_id: projectId }).select('id').first();
-    return !!row;
-  });
-
-  if (anyAccessMemo.size >= ANY_ACCESS_MEMO_MAX_ENTRIES) anyAccessMemo.clear();
-  anyAccessMemo.set(projectId, { hasAny, expiresAt: now + ANY_ACCESS_MEMO_MS });
-  return hasAny;
-}
-
-/** Test seam: forget the 60-second memos (members-only paths and members-only posts). */
+/** Test seam: forget the legacy members-only post memo. Page rules are never memoized. */
 export function resetMemberAccessMemo(): void {
-  anyAccessMemo.clear();
   anyPostAccessMemo.clear();
-}
-
-/**
- * Whether the gate has anything to look up for this site.
- * Switch on: always (the owner is using the feature; an access change must apply at once).
- * Switch off: only when the 60-second memo says the site has members-only paths, so a
- * site that never used the feature costs at most one small query a minute.
- */
-async function siteMayHaveGatedPaths(project: Pick<Project, 'id' | 'members_enabled'>): Promise<boolean> {
-  if (project.members_enabled === true) return true;
-  return hasAnyPageAccess(project.id);
 }
 
 /** Every members-only path of a site, read fresh. Empty for a site that has none. */
 export async function listGatedPaths(project: Pick<Project, 'id' | 'members_enabled'>): Promise<string[]> {
-  if (!(await siteMayHaveGatedPaths(project))) return [];
-  return (await loadAccessRows(project.id)).map((row) => row.path);
+  const rows: Array<{ path: string }> = await getDb()(ACCESS_TABLE).where({ project_id: project.id }).select('path');
+  return rows.map((row) => row.path);
 }
 
 /**
@@ -205,7 +170,14 @@ export async function listGatedPaths(project: Pick<Project, 'id' | 'members_enab
  */
 export async function getPageAccess(projectId: string, path: string): Promise<MemberPageAccess | null> {
   if (isNeverGatedPath(path)) return null;
-  const rows = await loadAccessRows(projectId);
+  // One READ COMMITTED statement prevents mixing an old mode with new group links.
+  // LEFT JOIN preserves a strict rule when its last group binding has disappeared.
+  const rows: PageAccessRow[] = await getDb()(`${ACCESS_TABLE} as a`)
+    .leftJoin(`${ACCESS_GROUPS_TABLE} as g`, function () {
+      this.on('g.page_access_id', '=', 'a.id').andOn('g.project_id', '=', 'a.project_id');
+    })
+    .where('a.project_id', projectId)
+    .select('a.id', 'a.path', 'a.require_groups', 'g.group_id');
   if (rows.length === 0) return null;
 
   const gatedPath = matchGatedPath(rows.map((row) => row.path), path);
@@ -213,16 +185,9 @@ export async function getPageAccess(projectId: string, path: string): Promise<Me
   const access = rows.find((row) => row.path === gatedPath);
   if (!access) return null;
 
-  // A failure here must not open the page: only a missing table falls back, and that
-  // fallback ("no groups") still requires a signed-in member.
-  const groupRows = await withMissingTablesAs<Array<{ group_id: string }>>([], async () => {
-    const result: Array<{ group_id: string }> = await getDb()(ACCESS_GROUPS_TABLE)
-      .where({ page_access_id: access.id, project_id: projectId })
-      .select('group_id');
-    return result;
-  });
-
-  return { gatedPath, groupIds: groupRows.map((row) => row.group_id) };
+  const groupIds = rows.filter((row) => row.id === access.id)
+    .map((row) => row.group_id).filter((groupId): groupId is string => typeof groupId === 'string');
+  return { gatedPath, groupIds: [...new Set(groupIds)], requireGroups: access.require_groups };
 }
 
 /**
@@ -270,15 +235,13 @@ export async function resolveMemberGate(
   readToken: () => string | null
 ): Promise<MemberGateResult> {
   if (isNeverGatedPath(path)) return { decision: 'open', access: null };
-  if (!(await siteMayHaveGatedPaths(project))) return { decision: 'open', access: null };
-
   const access = await getPageAccess(project.id, path);
   const isMembersEnabled = project.members_enabled === true;
-  if (!access || !isMembersEnabled) return { decision: decideGate({ access, isMembersEnabled, member: null }), access };
+  if (!access || !isMembersEnabled) return { decision: decidePageGate({ access, isMembersEnabled, member: null }), access };
 
   const token = readToken();
   const member = token ? await getMemberForSession(project.id, hashSessionToken(token)) : null;
-  return { decision: decideGate({ access, isMembersEnabled, member }), access };
+  return { decision: decidePageGate({ access, isMembersEnabled, member }), access };
 }
 
 // ---------------------------------------------------------------------------
@@ -300,7 +263,7 @@ export async function resolveMemberGate(
 //
 // Members switch off: same as the path gate, fail closed. A members-only post is a
 // 404 at its own address and stays out of every list. A site with the switch off and
-// no rows pays at most one small query a minute (the same 60-second memo).
+// no rows pays at most one small query a minute through its separate legacy memo.
 // ---------------------------------------------------------------------------
 
 /** What the post gate needs to know about a site. A row from before the app migration has no flag: off. */
