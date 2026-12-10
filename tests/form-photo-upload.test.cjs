@@ -121,3 +121,56 @@ test('photos on a members-only form are not sent, rather than silently dropped',
   assert.equal(sent.length, 0);
   assert.match(note, /members form/);
 });
+
+// The drawn photo picker (Rev 2): the browser's own file control is hidden, so the sender writes the
+// chosen names beside "Add photos" and rings the picker box for keyboard focus.
+function pickerPage() {
+  const input = element('input', { type: 'file', files: [], matches: () => true }, { name: 'Photos of your floor' });
+  const button = element('span', { textContent: 'Add photos' }, { 'aria-hidden': 'true' });
+  const names = element('span', { textContent: 'No photos chosen' }, { 'data-file-names': '' });
+  const pick = element('label', {}, { 'data-file-picker': '' });
+  pick.querySelector = (selector) => ({ 'input[type="file"]': input, '[data-file-names]': names, 'span[aria-hidden="true"]': button }[selector] || null);
+  const section = element('section');
+  const form = element('form', {}, { 'data-form-name': 'Contact' });
+  section.appendChild(form);
+  form.appendChild(pick);
+  form.querySelectorAll = (selector) => (selector === '[data-file-picker]' ? [pick] : selector === 'input,select,textarea' ? [input] : []);
+  form.querySelector = () => null;
+  const ready = [];
+  const document = {
+    referrer: '',
+    addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready.push(fn); },
+    querySelectorAll: () => [form],
+    createElement: (tag) => element(tag),
+    createElementNS: (_ns, tag) => element(tag),
+  };
+  const window = {
+    location: { search: '', href: '', pathname: '/' },
+    sessionStorage: { getItem: () => null, setItem: () => {} },
+    getComputedStyle: () => ({ backgroundColor: 'rgb(255, 255, 255)' }),
+  };
+  vm.runInNewContext(senderScript(), { window, document, fetch: () => new Promise(() => {}), setTimeout, FormData: FakeFormData });
+  ready.forEach((fn) => fn());
+  return { input, button, names, form, pick };
+}
+
+test('the drawn picker shows the chosen photo names, and goes back to empty with none', () => {
+  const { input, names } = pickerPage();
+  input.files = [photo('floor-1.jpg')];
+  input.fire('change', {});
+  assert.equal(names.textContent, 'floor-1.jpg');
+  input.files = [photo('a.jpg'), photo('b.jpg'), photo('c.jpg')];
+  input.fire('change', {});
+  assert.equal(names.textContent, '3 photos chosen');
+  input.files = [];
+  input.fire('change', {});
+  assert.equal(names.textContent, 'No photos chosen');
+});
+
+test('the drawn picker rings its box while the hidden input has keyboard focus', () => {
+  const { input, pick } = pickerPage();
+  input.fire('focus', {});
+  assert.equal(pick.style.outline, '3px solid currentColor');
+  input.fire('blur', {});
+  assert.equal(pick.style.outline, '');
+});
