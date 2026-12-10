@@ -1,5 +1,5 @@
-import type { Page } from '../types';
-import { readSiteStyles } from './module-look';
+import type { Section } from '../types';
+import { readSiteStyles, type SiteStyles } from './module-look';
 import {
   contrastRatio,
   MIN_TEXT_CONTRAST,
@@ -7,11 +7,11 @@ import {
   readableOnPrimary,
   siteColorsFromLayer,
 } from './readable-on-primary';
-import { normalizeSections } from './renderer';
 
 const REVIEW_PATH = '/review';
 const REVIEW_KIND = 'review';
-const REVIEW_ROOT = 'section[data-section-kind="review"][data-review-page]';
+const ROOT_ATTRIBUTE = 'data-alloro-review-default-root';
+const REVIEW_ROOT = `section[${ROOT_ATTRIBUTE}][data-section-kind="review"][data-review-page]`;
 const STYLE_ATTRIBUTE = 'data-alloro-review-default';
 const PAPER = '#F7F5EF';
 const INK = '#142D3B';
@@ -22,35 +22,68 @@ const HEAD_OPEN = /<head(?:\s[^>]*)?>/i;
 const KEYSTONE_LAYER = /<style\s[^>]*\bdata-keystone-layer=["'][^"']*["'][^>]*>([\s\S]*?)<\/style>/i;
 const SECTION_ROOT = /^\s*(?:<!--[\s\S]*?-->\s*)*(<section(?=[\s>])(?:[^"'<>]|"[^"]*"|'[^']*')*>)/i;
 const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+)))?/g;
+const STYLE_BLOCK = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi;
+const CSS_COMMENT = /\/\*[\s\S]*?\*\//g;
+const LINK_TAG = /<link\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
 const REVIEW_SELECTOR = /\[\s*data-review-(?:page|link-base|button|location)\s*[\]~|^$*=]/i;
 
-function managedReviewRoot(sections: unknown): string | undefined {
-  for (const section of normalizeSections(sections)) {
-    if (section.name !== REVIEW_KIND || typeof section.content !== 'string') continue;
-    const root = SECTION_ROOT.exec(section.content)?.[1];
-    if (!root) continue;
-    const attributes = new Map<string, string>();
-    for (const [, name, doubleQuoted, singleQuoted, unquoted] of root.slice('<section'.length, -1).matchAll(ATTRIBUTE)) {
-      const key = name.toLowerCase();
-      if (!attributes.has(key)) attributes.set(key, doubleQuoted ?? singleQuoted ?? unquoted ?? '');
-    }
-    if (
-      attributes.get('data-section-kind') === REVIEW_KIND &&
-      attributes.has('data-review-page') &&
-      attributes.get('data-alloro-hidden') !== 'true'
-    ) return root;
+function tagAttributes(tag: string, start: number): Map<string, string> {
+  const attributes = new Map<string, string>();
+  for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag.slice(start, -1).matchAll(ATTRIBUTE)) {
+    const key = name.toLowerCase();
+    if (!attributes.has(key)) attributes.set(key, doubleQuoted ?? singleQuoted ?? unquoted ?? '');
   }
-  return undefined;
+  return attributes;
 }
 
-function hasReviewStyle(html: string, root: string): boolean {
-  const site = readSiteStyles(html);
-  const ownCss = site.ownCss.replace(/\/\*[\s\S]*?\*\//g, '');
-  const rootClasses = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(root);
-  const reviewClasses = (rootClasses?.[1] ?? rootClasses?.[2] ?? '').split(/\s+/);
-  return site.styles(root) || REVIEW_SELECTOR.test(ownCss) || reviewClasses.some(
+function managedReviewRoot(section: Section): string | undefined {
+  if (section.name !== REVIEW_KIND || typeof section.content !== 'string') return;
+  const root = SECTION_ROOT.exec(section.content)?.[1];
+  if (!root) return;
+  const attributes = tagAttributes(root, '<section'.length);
+  if (
+    attributes.get('data-section-kind') === REVIEW_KIND &&
+    attributes.has('data-review-page') &&
+    attributes.get('data-alloro-hidden') !== 'true'
+  ) return root;
+}
+
+export interface ManagedReviewRender {
+  sections: Section[];
+  root: string;
+  markedRoot: string;
+}
+
+/** Mark the qualifying stored section while its name and root are still associated. */
+export function markManagedReviewSection(path: string, sections: Section[]): ManagedReviewRender | undefined {
+  if (path !== REVIEW_PATH) return;
+  for (const [index, section] of sections.entries()) {
+    const root = managedReviewRoot(section);
+    if (!root) continue;
+    const markedRoot = root.replace(/^<section/i, (tag) => `${tag} ${ROOT_ATTRIBUTE}`);
+    const markedSections = sections.slice();
+    markedSections[index] = { ...section, content: section.content.replace(root, () => markedRoot) };
+    return { sections: markedSections, root, markedRoot };
+  }
+}
+
+function hasReviewStyle(site: SiteStyles, root: string): boolean {
+  const reviewClasses = tagAttributes(root, '<section'.length).get('class')?.split(/\s+/) ?? [];
+  return site.styles(root) || REVIEW_SELECTOR.test(site.ownCss) || reviewClasses.some(
     (name) => /-section-review$/.test(name) && site.classes.has(name)
   );
+}
+
+/** A linked author sheet is opaque to the renderer. Give its rules priority even inside a cascade layer. */
+function hasLinkedStyle(html: string, ownCss: string): boolean {
+  for (const [tag] of html.matchAll(LINK_TAG)) {
+    const attrs = tagAttributes(tag, '<link'.length);
+    if (!attrs.get('rel')?.toLowerCase().split(/\s+/).includes('stylesheet')) continue;
+    const href = attrs.get('href') ?? '';
+    // Font imports define available faces and do not style the review controls.
+    if (href && !/^(?:https:)?\/\/fonts\.googleapis\.com\/css2?(?:[?#]|$)/i.test(href)) return true;
+  }
+  return /@import\b/i.test(ownCss);
 }
 
 function buttonColors(html: string, projectPrimary: string | null): { fill: string; label: string; edge: string } {
@@ -74,7 +107,7 @@ function reviewStyles({ fill, label, edge }: ReturnType<typeof buttonColors>): s
   const content = `${column} > :where(.grid)`;
   const actions = `${content} > :where(.grid)`;
   const action = `${actions} > :where(a[data-review-button]:not([hidden]))`;
-  return `<style ${STYLE_ATTRIBUTE}>
+  return `
 ${REVIEW_ROOT} {
   box-sizing: border-box;
   padding: clamp(48px, 6vw, 80px) 20px;
@@ -112,18 +145,19 @@ ${action}:focus-visible { outline: 3px solid ${INK}; outline-offset: 3px; backgr
   ${REVIEW_ROOT} { padding-inline: 32px; }
   ${action} { justify-self: start; }
 }
-</style>`;
+`;
 }
 
-/** Add the default to a resolved managed review page without changing the saved section or its chrome. */
+/** Add the default only to the marked section, and leave custom inline review styles alone. */
 export function withReviewDefaultStyle(
   html: string,
-  page: Pick<Page, 'path' | 'sections'>,
+  review: ManagedReviewRender,
   projectPrimary: string | null,
 ): string {
-  if (page.path !== REVIEW_PATH || html.includes(`<style ${STYLE_ATTRIBUTE}>`)) return html;
-  const root = managedReviewRoot(page.sections);
-  if (!root || hasReviewStyle(html, root)) return html;
-  const style = reviewStyles(buttonColors(html, projectPrimary));
+  if (!html.includes(review.markedRoot) || html.includes(`<style ${STYLE_ATTRIBUTE}>`)) return html;
+  const site = readSiteStyles(html.replace(STYLE_BLOCK, (_block, open, css, close) => open + css.replace(CSS_COMMENT, '') + close));
+  if (hasReviewStyle(site, review.root)) return html.replace(review.markedRoot, () => review.root);
+  const css = reviewStyles(buttonColors(html, projectPrimary));
+  const style = `<style ${STYLE_ATTRIBUTE}>${hasLinkedStyle(html, site.ownCss) ? `@layer alloro-review-default {${css}}` : css}</style>`;
   return HEAD_OPEN.test(html) ? html.replace(HEAD_OPEN, (head) => head + style) : style + html;
 }

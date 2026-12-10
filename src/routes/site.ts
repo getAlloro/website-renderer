@@ -36,7 +36,7 @@ import { withCommunityDefaultStyle } from '../utils/community-default-style';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
 import { withModuleLook } from '../utils/module-look';
-import { withReviewDefaultStyle } from '../utils/review-default-style';
+import { markManagedReviewSection, withReviewDefaultStyle } from '../utils/review-default-style';
 import { renderPostBlockHtml } from '../utils/shortcodes';
 import { processTailwindCSS } from '../utils/tailwind';
 import { localizeVersionedImports } from '../utils/versionedImports';
@@ -149,12 +149,12 @@ async function getIntegrationScripts(projectId: string, html: string): Promise<s
   }
 }
 
-export async function assembleHtml(project: Project, page: Page, servingHost: string): Promise<string> {
-  return assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost);
+export async function assembleHtml(project: Project, page: Page, servingHost: string, isPublicPage = false): Promise<string> {
+  return assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost, isPublicPage);
 }
 
 /** Shared assembly after the caller has resolved a validated canonical or private candidate revision. */
-export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string): Promise<string> {
+export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string, isPublicPage = false): Promise<string> {
   const db = getDb();
 
   // Fetch template snippets (if project has template)
@@ -172,11 +172,13 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   // Merge: project overrides template by name+location
   const mergedSnippets = mergeCodeSnippets(templateSnippets, projectSnippets);
 
+  const sections = normalizeSections(page.sections);
+  const review = isPublicPage ? markManagedReviewSection(page.path, sections) : undefined;
   let html = renderPage(
     project.wrapper || '{{slot}}',
     project.header || '',
     project.footer || '',
-    normalizeSections(page.sections),
+    review?.sections ?? sections,
     mergedSnippets,
     page.id,
     project.id,
@@ -214,7 +216,7 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   // Versioned app imports (stylesheets, scripts) are served from this origin
   html = localizeVersionedImports(html, getApiBaseUrl());
 
-  return html;
+  return review ? withReviewDefaultStyle(html, review, project.primary_color) : html;
 }
 
 /**
@@ -745,7 +747,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   }
 
   const readiness = await generationPublishedReadinessMarker(project, page);
-  const assembled = await assembleHtml(project, page, servingHost);
+  const assembled = await assembleHtml(project, page, servingHost, true);
   // The member home and courses pages carry courses hooks: give them the default course style.
   const withCourses = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
   // The sign-in and application pages carry the members section: give them the default members style.
@@ -753,7 +755,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // default community style. The page's own hook decides, so no switch column is read here.
   const withMembers = project.members_enabled === true ? withCommunityDefaultStyle(withMembersDefaultStyle(withCourses)) : withCourses;
   // On a Keystone site, the sections a feature switch publishes take the site's look (utils/module-look.ts).
-  const html = withReviewDefaultStyle(withModuleLook(withMembers), page, project.primary_color);
+  const html = withModuleLook(withMembers);
   if (readiness) {
     if (readiness !== await generationPublishedReadinessMarker(project, page)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');

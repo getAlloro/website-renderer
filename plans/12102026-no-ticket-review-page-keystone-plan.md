@@ -14,7 +14,7 @@ Follow the members default's single marked stylesheet and reuse the renderer's s
 
 ## Proposed approach
 
-Apply the default in public section-page assembly after module styling. Require the resolved path to be /review and a normalized stored section named review with the managed section root. Scope the stylesheet to that root and let explicit site-specific review CSS take precedence. Use the brief's layout, site typography where present, a measurable brand action pair, and the Keystone fallbacks.
+Apply the default during public section-page assembly. Require the resolved path to be /review and a normalized stored section named review with the managed section root. Mark that root in the response only, while the stored name is still associated with its HTML. Explicit inline review CSS opts out, and linked site stylesheets take precedence over the default even in a cascade layer. Use the brief's layout, site typography where present, a measurable brand action pair, and the Keystone fallbacks.
 
 ## Risk analysis
 
@@ -28,7 +28,7 @@ Ownership checks keep ordinary owner pages, other routes, and neighboring module
 | 2 | Keystone uses site type and a legible brand action, including a light primary, and preserves intentional review CSS and surrounding content. | Computed fonts and colors match the fixture, a second application keeps one stylesheet, and comparisons show the adjacent owner section, another module, navigation, and footer retain their appearance. |
 | 3 | Shared and personal destinations retain their behavior. | The one-location link is exact, two named links retain their order and addresses, and the existing fragment snippet narrows a valid link to its location and clears the fragment. Missing or unknown locations keep the shared choices. No link is followed. |
 | 4 | Owner wording, link attributes, and indexing policy are preserved. | Exact fixture heading and intro, routing and privacy attributes, and noindex/nofollow survive the GET. Owner-created /review and an unrelated path have byte-identical response bodies against baseline. |
-| 5 | A renderer change reaches a saved page without republishing and can be reverted. | Before, after, and reverted GETs use the same synthetic page ID and version. The only response addition is the default stylesheet, and the reverted response matches baseline byte for byte. The fixture adapter accepts reads only. |
+| 5 | A renderer change reaches a saved page without republishing and can be reverted. | Before, after, and reverted GETs use the same synthetic page ID and version. The only response additions are the default stylesheet and its root marker, and the reverted response matches baseline byte for byte. The fixture adapter accepts reads only. |
 
 Run the renderer build, typecheck, lint, form-contract check, and Node tests. Capture local browser measurements and phone/desktop screenshots with synthetic data. Record evidence and leave deployment for separate approval.
 

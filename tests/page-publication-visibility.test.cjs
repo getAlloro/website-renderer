@@ -182,7 +182,7 @@ test('the public route adds the review default only for the resolved managed /re
   assert.equal(response.status, 200);
   assert.match(response.body, /<head><style data-alloro-review-default>/);
   assert.match(response.body, /<meta name="robots" content="noindex, nofollow"/);
-  assert.ok(response.body.includes(managed));
+  assert.ok(response.body.includes(managed.replace('<section', '<section data-alloro-review-default-root')));
   const unrelated = await request(HOSTS[0], '/elsewhere');
   assert.equal(unrelated.status, 200);
   assert.doesNotMatch(unrelated.body, /data-alloro-review-default/);
