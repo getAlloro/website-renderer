@@ -151,7 +151,7 @@ test('known ids are fetched in one scoped query and replaced verbatim, every occ
   assert.deepEqual(q.join, ['form_versions as v', 'v.id', 'f.published_version_id']);
   assert.deepEqual(q.where, [['f.project_id', PROJECT], ['f.status', 'active']]);
   assert.deepEqual(q.whereIn, ['f.id', [FORM_A, FORM_B]]);
-  assert.deepEqual(q.select, ['f.id', 'v.rendered_html']);
+  assert.deepEqual(q.select, ['f.id', 'v.rendered_html', 'f.send_access']);
 
   assert.equal(cache[`form:${PROJECT}:${FORM_A}`], MARKUP_A);
   assert.equal(cache[`form:${PROJECT}:${FORM_B}`], MARKUP_B);
@@ -252,4 +252,55 @@ test('the served submit handler sends formId and formVersionId only when the for
   // The payload literal itself is untouched, so a legacy form sends the same bytes as before.
   assert.equal(count(html, 'var payload={projectId:PID,formName:formName,formType:formType,contents:contents,_hp:hp.value,_ts:_ts,_jsc:_jsc};'), 1);
   assert.equal(count(html, 'body:JSON.stringify(payload)'), 1);
+});
+
+// ---------------------------------------------------------------------
+// Members-only forms (getAlloro/alloro plans/12082026-member-form-group-gate, B6)
+// ---------------------------------------------------------------------
+
+const { markMembersOnlyForm } = require('../dist/services/form.service');
+const { FORM_MEMBERS_ONLY_ATTRIBUTE } = require('../dist/lib/formMembersOnly');
+
+test('the marker spells the attribute the same way as the app', () => {
+  assert.equal(FORM_MEMBERS_ONLY_ATTRIBUTE, 'data-alloro-members-only');
+});
+
+test('a form for members or chosen groups is marked once; Everyone and a missing value are left alone', () => {
+  for (const access of ['members', 'groups']) {
+    const out = markMembersOnlyForm(MARKUP_A, access);
+    assert.equal(count(out, 'data-alloro-members-only="true"'), 1, access);
+    assert.match(out, /<form data-alloro-members-only="true" data-form-id=/, access);
+    assert.equal(markMembersOnlyForm(out, access), out, `${access}: marking twice changes nothing`);
+  }
+  for (const access of ['everyone', null, undefined, '']) {
+    assert.equal(markMembersOnlyForm(MARKUP_A, access), MARKUP_A, String(access));
+  }
+  assert.equal(markMembersOnlyForm('', 'members'), '');
+});
+
+test('resolved markup of a members-only form is marked, and the marked markup is what is cached', async () => {
+  rows = [
+    { id: FORM_A, rendered_html: MARKUP_A, send_access: 'groups' },
+    { id: FORM_B, rendered_html: MARKUP_B, send_access: 'everyone' },
+  ];
+  const out = await resolveFormBlocks(`{{ form_block id='${FORM_A}' }}{{ form_block id='${FORM_B}' }}`, PROJECT);
+  assert.equal(count(out, 'data-alloro-members-only="true"'), 1);
+  assert.match(cache[`form:${PROJECT}:${FORM_A}`], /data-alloro-members-only="true"/);
+  assert.equal(cache[`form:${PROJECT}:${FORM_B}`], MARKUP_B);
+});
+
+test('the form script sends a marked form to the site itself and shows a sign-in message when refused', () => {
+  const html = renderPage(
+    '<!doctype html><html><body>{{slot}}</body></html>', '', '',
+    [{ name: 'body', content: `<form ${FORM_MEMBERS_ONLY_ATTRIBUTE}="true" data-form-id="${FORM_A}"></form>` }],
+    undefined, undefined, PROJECT, 'https://api.example.test',
+  );
+  assert.ok(html.includes(`form.getAttribute('${FORM_MEMBERS_ONLY_ATTRIBUTE}')==='true'`));
+  assert.ok(html.includes("_url='/_members/forms/submit'"));
+  assert.ok(html.includes('payload=_m;'), 'a marked form sends only the member fields');
+  assert.ok(html.includes("API+'/api/websites/form-submission'"), 'other forms keep the public route');
+  assert.ok(html.includes("c==='FORM_MEMBERS_ONLY'"), 'a stale unmarked page refused by the public route also gets the message');
+  assert.ok(html.includes('This form is for members. Sign in to send it.'));
+  assert.ok(html.includes('Your membership does not include this form.'));
+  assert.ok(html.includes("'/member-login?next='+encodeURIComponent(window.location.pathname)"));
 });

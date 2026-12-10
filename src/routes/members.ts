@@ -44,6 +44,13 @@
  * read from the request. The three routes that carry a post take a JSON body up to 24 KiB; every other
  * route keeps 8 KiB.
  *
+ * Members-only forms (getAlloro/alloro plans/12082026-member-form-group-gate, B6), private and no-store:
+ *   POST   /_members/forms/submit                one answer to a form set to members or chosen groups
+ * The form script sends a marked form here (form.service.ts stamps the marker). The app decides who may
+ * send it (the session, her groups, which website owns the form); this route checks the shape of each
+ * field, forwards ONLY the named fields with the session cookie's token and the visitor address, and
+ * passes the answer through. Its body cap is the app's, 256 KiB, because a form answer can be long.
+ *
  * Never log an email, a code, a token or a cookie from this file.
  */
 
@@ -69,6 +76,8 @@ const BODY_LIMIT = '8kb';
 // A member's post is up to 4,000 characters, which does not fit in 8 KiB once encoded.
 // Must match SITE_COMMUNITY_WRITE_BODY_LIMIT in the app's config/siteCommunity.ts.
 const COMMUNITY_WRITE_BODY_LIMIT = '24kb';
+// A members-only form's answer. Must match FORM_MEMBER_SEND_BODY_LIMIT in the app's config/formSendAccess.ts.
+const FORM_SEND_BODY_LIMIT = '256kb';
 
 // Must match the header and env names in the app's config/siteMembers.ts.
 const SECRET_ENV = 'SITE_MEMBERS_RENDERER_SECRET';
@@ -126,11 +135,13 @@ interface UpstreamCall {
     | '/home'
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
     | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
-    | '/community/posts/report';
+    | '/community/posts/report'
+    | '/forms/submit';
   host: string;
   visitorIp: string | null;
   token?: string | null;
-  body?: Record<string, string>;
+  // Every route sends flat text except the form send, whose answers are one object of label → answer.
+  body?: Record<string, string | Record<string, unknown>>;
 }
 
 /**
@@ -213,11 +224,22 @@ const COMMUNITY_LARGE_BODY_SUBPATHS = [
   COMMUNITY_POST_SUBPATH,
 ];
 
+// The members-only form send. Only this route gets the form-answer body cap.
+const FORM_SEND_SUBPATH = /^\/forms\/submit\/?$/i;
+
 const smallJsonBody = express.json({ limit: BODY_LIMIT, type: 'application/json' });
 const communityWriteJsonBody = express.json({ limit: COMMUNITY_WRITE_BODY_LIMIT, type: 'application/json' });
+const formSendJsonBody = express.json({ limit: FORM_SEND_BODY_LIMIT, type: 'application/json' });
 
-/** 8 KiB for every route; 24 KiB only for a POST that carries a post. Runs after the same-site check. */
+/**
+ * 8 KiB for every route; 24 KiB only for a POST that carries a post; 256 KiB only for the
+ * members-only form send. Runs after the same-site check.
+ */
 function parseJsonBody(req: Request, res: Response, next: NextFunction): void {
+  if (req.method === 'POST' && FORM_SEND_SUBPATH.test(req.path)) {
+    formSendJsonBody(req, res, next);
+    return;
+  }
   const isLarge = req.method === 'POST' && COMMUNITY_LARGE_BODY_SUBPATHS.some((shape) => shape.test(req.path));
   (isLarge ? communityWriteJsonBody : smallJsonBody)(req, res, next);
 }
@@ -642,6 +664,57 @@ membersRouter.post('/_members/community/posts/:postId/report', async (req: Reque
     return;
   }
   await forwardCommunityCall(req, res, '/community/posts/report', { postId: id, reason });
+});
+
+// ---------------------------------------------------------------------------
+// Members-only forms
+// ---------------------------------------------------------------------------
+
+// Must match siteMemberFormSendSchema in the app's validation/siteMembersPublic.schemas.ts.
+const FORM_NAME_MAX_LENGTH = 200;
+const FORM_TYPE_MAX_LENGTH = 64;
+const FORM_SOURCE_LABEL_MAX_LENGTH = 100;
+const FORM_REFERRER_MAX_LENGTH = 2048;
+
+/** A plain object of answers (not an array, not null), or null. The app cleans and bounds each answer. */
+function formContents(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * One answer to a members-only form. Who sends it is the session's, never read from the body. The two
+ * first-touch fields are dropped, not refused, when out of bounds, as the app does: a long tracking
+ * value must never cost a member's answer.
+ */
+membersRouter.post('/_members/forms/submit', async (req: Request, res: Response) => {
+  res.set('Cache-Control', 'private, no-store').set('X-Robots-Tag', 'noindex, nofollow').vary('Cookie');
+  const formId = typeof req.body?.formId === 'string' ? postId(req.body.formId) : null;
+  const formName = boundedString(typeof req.body?.formName === 'string' ? req.body.formName.trim() : null, FORM_NAME_MAX_LENGTH);
+  const contents = formContents(req.body?.contents);
+  if (!formId || !formName || !contents) {
+    fail(res, 400, 'INVALID_REQUEST', 'This request is not valid.');
+    return;
+  }
+
+  const body: Record<string, string | Record<string, unknown>> = { formId, formName, contents };
+  const formVersionId = typeof req.body?.formVersionId === 'string' ? postId(req.body.formVersionId) : null;
+  if (formVersionId) body.formVersionId = formVersionId;
+  const formType = boundedString(req.body?.formType, FORM_TYPE_MAX_LENGTH);
+  if (formType) body.formType = formType;
+  const utmSource = boundedString(req.body?.utm_source, FORM_SOURCE_LABEL_MAX_LENGTH);
+  if (utmSource) body.utm_source = utmSource;
+  const referrer = boundedString(req.body?.first_touch_referrer, FORM_REFERRER_MAX_LENGTH);
+  if (referrer) body.first_touch_referrer = referrer;
+
+  const ctx = context(req, res);
+  if (!ctx) return;
+  const result = await callApp({ method: 'POST', path: '/forms/submit', ...ctx, token: readMemberToken(req.headers.cookie), body });
+  if (!result) {
+    unavailable(res);
+    return;
+  }
+  if (result.retryAfter && /^[0-9]{1,6}$/.test(result.retryAfter)) res.set('Retry-After', result.retryAfter);
+  res.status(result.status).json(result.envelope);
 });
 
 // Anything else under /_members is not a page: never let it fall through to the site route.

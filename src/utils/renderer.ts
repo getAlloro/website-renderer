@@ -1,6 +1,15 @@
 import type { Section, SeoData } from '../types';
 import { schemaForServing } from './schemaServing';
 import { withAlloroCredit } from './alloro-credit';
+import { FORM_MEMBERS_ONLY_ATTRIBUTE } from '../lib/formMembersOnly';
+import { MEMBER_LOGIN_PATH } from '../middleware/memberSession';
+
+// Members-only forms (getAlloro/alloro plans/12082026-member-form-group-gate, B6). The words match the app's
+// FORM_MEMBERS_ONLY_MESSAGE (config/formSendAccess.ts) and formForbidden (SiteMembersPublicError.ts). They go
+// into the script inside single quotes, so they must never contain a quote or a backslash.
+const MEMBER_FORM_SEND_PATH = '/_members/forms/submit';
+const MEMBER_FORM_SIGN_IN_MESSAGE = 'This form is for members. Sign in to send it.';
+const MEMBER_FORM_FORBIDDEN_MESSAGE = 'Your membership does not include this form.';
 
 /**
  * Generates an inline <script> that auto-intercepts all forms on the page
@@ -54,6 +63,19 @@ function buildFormScript(projectId: string, apiBase: string): string {
     if((0.6549+0.05)/(L+0.05)>=4.5)return '#D6D3D1';
     // Mid-tone background: plain black or white always clears 4.5:1.
     return (L+0.05)/0.05>=1.05/(L+0.05)?'#000000':'#FFFFFF';
+  }
+  // The message a refused sender sees under a members-only form: sign in (with a link back to this
+  // page), or this membership does not include the form. Words match the app's refusals.
+  function alloroMembersNote(form,kind){
+    var note=form.querySelector('[data-alloro-members-note]');
+    if(!note){note=document.createElement('p');note.setAttribute('data-alloro-members-note','');note.setAttribute('role','status');note.style.cssText='margin-top:8px;font-size:14px;line-height:1.5;';form.appendChild(note);}
+    while(note.firstChild){note.removeChild(note.firstChild);}
+    if(kind==='forbidden'){note.textContent='${MEMBER_FORM_FORBIDDEN_MESSAGE}';return;}
+    note.appendChild(document.createTextNode('${MEMBER_FORM_SIGN_IN_MESSAGE} '));
+    var a=document.createElement('a');
+    a.href='${MEMBER_LOGIN_PATH}?next='+encodeURIComponent(window.location.pathname);
+    a.textContent='Sign in';a.style.textDecoration='underline';
+    note.appendChild(a);
   }
   document.addEventListener('DOMContentLoaded',function(){
     var API='${apiBase}';
@@ -121,19 +143,46 @@ function buildFormScript(projectId: string, apiBase: string): string {
         if(_ft&&_ft.u){payload.utm_source=_ft.u;}
         var _fid=form.getAttribute('data-form-id');if(_fid){payload.formId=_fid;}
         var _fvid=form.getAttribute('data-form-version-id');if(_fvid){payload.formVersionId=_fvid;}
-        fetch(API+'/api/websites/form-submission',{
+        // A members-only form (marked by form.service.ts) goes through this site's own address with the
+        // member's session cookie; the app checks the sender there. It carries no spam fields: the member is known.
+        var _mo=form.getAttribute('${FORM_MEMBERS_ONLY_ATTRIBUTE}')==='true';
+        var _url=API+'/api/websites/form-submission';
+        if(_mo){
+          _url='${MEMBER_FORM_SEND_PATH}';
+          var _m={formId:_fid,formName:formName,formType:formType,contents:contents};
+          if(_fvid){_m.formVersionId=_fvid;}
+          if(payload.first_touch_referrer){_m.first_touch_referrer=payload.first_touch_referrer;}
+          if(payload.utm_source){_m.utm_source=payload.utm_source;}
+          payload=_m;
+        }
+        fetch(_url,{
           method:'POST',
           headers:{'Content-Type':'application/json'},
           body:JSON.stringify(payload)
         })
-        .then(function(r){if(!r.ok)throw new Error('fail');return r.json();})
+        .then(function(r){
+          if(r.ok)return r.json();
+          // A refused sender gets a plain message instead of the error button. The public route also refuses
+          // a members-only form when the page still carries the form from before it was limited.
+          return r.json().catch(function(){return null;}).then(function(j){
+            var c=j&&j.error&&j.error.code;
+            if(r.status===401||c==='FORM_MEMBERS_ONLY')throw {alloroMembers:'signin'};
+            if(c==='SITE_MEMBERS_FORM_FORBIDDEN')throw {alloroMembers:'forbidden'};
+            throw new Error('fail');
+          });
+        })
         .then(function(){
           var _dest=formType==='newsletter'?'/newsletter-success':'/success';
           var _sp=form.getAttribute('data-success-path');
           if(_sp&&typeof URL==='function'){try{var _u=new URL(_sp,window.location.origin);if(_u.origin===window.location.origin){_dest=_u.pathname+_u.search+_u.hash;}}catch(_e){}}
           window.location.href=_dest;
         })
-        .catch(function(){
+        .catch(function(err){
+          if(err&&err.alloroMembers){
+            if(btn){btn.disabled=false;btn.textContent=origText;}
+            alloroMembersNote(form,err.alloroMembers);
+            return;
+          }
           if(btn){btn.textContent='Error \\u2014 Try Again';btn.style.backgroundColor='#dc2626';}
           setTimeout(function(){if(btn){btn.disabled=false;btn.textContent=origText;btn.style.backgroundColor='';}},3000);
         });
