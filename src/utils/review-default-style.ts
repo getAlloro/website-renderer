@@ -2,6 +2,8 @@ import type { Section } from '../types';
 import { readSiteStyles, type SiteStyles } from './module-look';
 import {
   contrastRatio,
+  linearSrgbChannel,
+  luminance,
   MIN_TEXT_CONTRAST,
   parseColor,
   readableOnPrimary,
@@ -36,16 +38,17 @@ function tagAttributes(tag: string, start: number): Map<string, string> {
   return attributes;
 }
 
-function managedReviewRoot(section: Section): string | undefined {
+function managedReviewRoot(section: Section): { tag: string; at: number } | undefined {
   if (section.name !== REVIEW_KIND || typeof section.content !== 'string') return;
-  const root = SECTION_ROOT.exec(section.content)?.[1];
-  if (!root) return;
-  const attributes = tagAttributes(root, '<section'.length);
+  const match = SECTION_ROOT.exec(section.content);
+  if (!match) return;
+  const tag = match[1];
+  const attributes = tagAttributes(tag, '<section'.length);
   if (
     attributes.get('data-section-kind') === REVIEW_KIND &&
     attributes.has('data-review-page') &&
     attributes.get('data-alloro-hidden') !== 'true'
-  ) return root;
+  ) return { tag, at: match[0].length - tag.length };
 }
 
 export interface ManagedReviewRender {
@@ -58,11 +61,13 @@ export interface ManagedReviewRender {
 export function markManagedReviewSection(path: string, sections: Section[]): ManagedReviewRender | undefined {
   if (path !== REVIEW_PATH) return;
   for (const [index, section] of sections.entries()) {
-    const root = managedReviewRoot(section);
-    if (!root) continue;
+    const match = managedReviewRoot(section);
+    if (!match) continue;
+    const { tag: root, at } = match;
     const markedRoot = root.replace(/^<section/i, (tag) => `${tag} ${ROOT_ATTRIBUTE}`);
     const markedSections = sections.slice();
-    markedSections[index] = { ...section, content: section.content.replace(root, () => markedRoot) };
+    const content = section.content.slice(0, at) + markedRoot + section.content.slice(at + root.length);
+    markedSections[index] = { ...section, content };
     return { sections: markedSections, root, markedRoot };
   }
 }
@@ -102,11 +107,44 @@ function buttonColors(html: string, projectPrimary: string | null): { fill: stri
   return { fill, label, edge };
 }
 
-function reviewStyles({ fill, label, edge }: ReturnType<typeof buttonColors>): string {
+/**
+ * Let author rules set either property. When only the label changes, retain the
+ * preferred fill if it still passes contrast, otherwise choose the more
+ * readable black or white fill against the actual label. Older browsers get
+ * an outline so a partially overridden pair never leaves an opaque default fill.
+ */
+function linkedFillRules(action: string, { fill, label }: ReturnType<typeof buttonColors>): string {
+  const color = parseColor(fill)!;
+  const fillLuminance = luminance(color);
+  const minLightLabel = (fillLuminance + 0.05) * MIN_TEXT_CONTRAST - 0.05;
+  const maxDarkLabel = (fillLuminance + 0.05) / MIN_TEXT_CONTRAST - 0.05;
+  const labelY = 'var(--alloro-review-label-luminance)';
+  const keepsFill = 'var(--alloro-review-keeps-fill)';
+  const whiteThreshold = Math.sqrt(0.05 * 1.05) - 0.05;
+  const channel = (value: number) => `calc(${keepsFill} * ${linearSrgbChannel(value)} + (1 - ${keepsFill}) * max(0, sign(${whiteThreshold} - ${labelY})))`;
+  return `
+@supports (background-color: color(from red srgb-linear r g b)) and (opacity: sign(1)) {
+  ${action} {
+    --alloro-review-label: ${label};
+    --alloro-review-label-luminance: calc(r * 0.2126 + g * 0.7152 + b * 0.0722);
+    --alloro-review-keeps-fill: max(0, sign(${maxDarkLabel} - ${labelY}), sign(${labelY} - ${minLightLabel}));
+    --alloro-review-fill: color(from currentColor srgb-linear ${channel(color.r)} ${channel(color.g)} ${channel(color.b)} / 1);
+    --alloro-review-edge: color(from currentColor srgb-linear r g b / calc(1 - ${keepsFill}));
+  }
+}
+`;
+}
+
+function reviewStyles(colors: ReturnType<typeof buttonColors>, hasOpaqueCss: boolean): string {
   const column = `${REVIEW_ROOT} > :where(.container)`;
   const content = `${column} > :where(.grid)`;
   const actions = `${content} > :where(.grid)`;
   const action = `${actions} > :where(a[data-review-button]:not([hidden]))`;
+  const label = hasOpaqueCss ? `var(--alloro-review-label, ${INK})` : colors.label;
+  const fill = hasOpaqueCss ? 'var(--alloro-review-fill, transparent)' : colors.fill;
+  const outline = hasOpaqueCss
+    ? 'outline: 1px solid var(--alloro-review-edge, currentColor); outline-offset: -1px;'
+    : '';
   return `
 ${REVIEW_ROOT} {
   box-sizing: border-box;
@@ -134,7 +172,8 @@ ${content} > :where(p) {
 ${action} {
   box-sizing: border-box; display: flex; align-items: center; justify-content: center;
   justify-self: stretch; min-width: 0; max-width: 100%; min-height: 44px; padding: 10px 16px;
-  border: 1px solid ${edge}; border-radius: 0;
+  border: 1px solid ${hasOpaqueCss ? 'transparent' : colors.edge}; border-radius: 0;
+  ${outline}
   background: ${fill}; color: ${label};
   font: inherit; font-weight: 600; line-height: 1.4; text-align: center;
   white-space: normal; overflow-wrap: anywhere; text-decoration: none;
@@ -145,6 +184,7 @@ ${action}:focus-visible { outline: 3px solid ${INK}; outline-offset: 3px; backgr
   ${REVIEW_ROOT} { padding-inline: 32px; }
   ${action} { justify-self: start; }
 }
+${hasOpaqueCss ? linkedFillRules(action, colors) : ''}
 `;
 }
 
@@ -157,7 +197,8 @@ export function withReviewDefaultStyle(
   if (!html.includes(review.markedRoot) || html.includes(`<style ${STYLE_ATTRIBUTE}>`)) return html;
   const site = readSiteStyles(html.replace(STYLE_BLOCK, (_block, open, css, close) => open + css.replace(CSS_COMMENT, '') + close));
   if (hasReviewStyle(site, review.root)) return html.replace(review.markedRoot, () => review.root);
-  const css = reviewStyles(buttonColors(html, projectPrimary));
-  const style = `<style ${STYLE_ATTRIBUTE}>${hasLinkedStyle(html, site.ownCss) ? `@layer alloro-review-default {${css}}` : css}</style>`;
+  const hasOpaqueCss = hasLinkedStyle(html, site.ownCss);
+  const css = reviewStyles(buttonColors(html, projectPrimary), hasOpaqueCss);
+  const style = `<style ${STYLE_ATTRIBUTE}>${hasOpaqueCss ? `@layer alloro-review-default {${css}}` : css}</style>`;
   return HEAD_OPEN.test(html) ? html.replace(HEAD_OPEN, (head) => head + style) : style + html;
 }

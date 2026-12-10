@@ -103,8 +103,21 @@ test('a linked author stylesheet has priority over the default even in a named l
   const result = apply(html, pageWith(), null);
   assert.match(result, /<head><style data-alloro-review-default>@layer alloro-review-default \{/);
   assert.equal(result.replace(STYLE, '').replace(MARK, ''), html);
+  assert.match(result, /background: var\(--alloro-review-fill, transparent\)/);
+  assert.match(result, /color: var\(--alloro-review-label, #142D3B\)/);
+  assert.match(result, /--alloro-review-fill: color\(from currentColor srgb-linear /);
+  assert.doesNotMatch(result, /background: #142D3B/);
   const fonts = documentWith(SECTION, '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lora">');
   assert.doesNotMatch(apply(fonts, pageWith(), null), /@layer alloro-review-default/);
+});
+
+test('the marker follows leading HTML comments even when they contain an exact copy of the root tag', () => {
+  const comment = `<!-- Saved example ${ROOT} -->\n`;
+  const stored = [{ name: 'review', content: comment + SECTION }];
+  const review = markManagedReviewSection('/review', stored);
+  assert.equal(review.sections[0].content, comment + SECTION.replace(ROOT, review.markedRoot));
+  assert.equal(review.sections[0].content.slice(0, comment.length), comment);
+  assert.equal(stored[0].content, comment + SECTION);
 });
 
 test('only the matching stored section is marked when an adjacent root uses the same hooks', () => {

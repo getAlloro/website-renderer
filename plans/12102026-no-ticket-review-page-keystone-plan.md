@@ -14,7 +14,7 @@ Follow the members default's single marked stylesheet and reuse the renderer's s
 
 ## Proposed approach
 
-Apply the default during public section-page assembly. Require the resolved path to be /review and a normalized stored section named review with the managed section root. Mark that root in the response only, while the stored name is still associated with its HTML. Explicit inline review CSS opts out, and linked site stylesheets take precedence over the default even in a cascade layer. Use the brief's layout, site typography where present, a measurable brand action pair, and the Keystone fallbacks.
+Apply the default during public section-page assembly. Require the resolved path to be /review and a normalized stored section named review with the managed section root. Mark the actual opening tag in the response only, while the stored name is still associated with its HTML. Explicit inline review CSS opts out, and linked site stylesheets take precedence over the default even in a cascade layer. Keep the preferred fill when it contrasts with the resolved label. Where linked CSS sets a conflicting label, choose the readable neutral fill without overriding the site's label or its own fill. Outside browsers with relative color support, that linked-sheet fallback is an outline.
 
 ## Risk analysis
 

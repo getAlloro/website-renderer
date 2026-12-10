@@ -34,12 +34,14 @@ export function parseColor(value: string | undefined): Rgb | null {
   return { r: channels[0], g: channels[1], b: channels[2] };
 }
 
-function luminance({ r, g, b }: Rgb): number {
-  const channel = (c: number): number => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+/** Convert an 8-bit sRGB channel to the linear channel used for contrast. */
+export function linearSrgbChannel(value: number): number {
+  const s = value / 255;
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+export function luminance({ r, g, b }: Rgb): number {
+  return 0.2126 * linearSrgbChannel(r) + 0.7152 * linearSrgbChannel(g) + 0.0722 * linearSrgbChannel(b);
 }
 
 /** WCAG contrast ratio, 1 to 21. */
