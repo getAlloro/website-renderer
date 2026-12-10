@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const { spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { after, before, beforeEach, test } = require('node:test');
 const express = require('express');
@@ -14,6 +15,9 @@ const redis = require('../dist/lib/redis');
 const originals = { getDb: database.getDb, getRedis: redis.getRedis };
 
 const rows = {};
+const cache = new Map();
+let failCache = false;
+const originalCanonicalMode = process.env.RENDERER_CANONICAL_DOMAIN_MODE;
 const queried = [];
 // failures(table, referencedColumns) -> error to throw, or null.
 let failures = () => null;
@@ -59,6 +63,7 @@ function query(table) {
     whereNull: (column) => { track(column); result = result.filter((row) => row[column] == null); return chain; },
     whereNotNull: (column) => { track(column); result = result.filter((row) => row[column] != null); return chain; },
     select: () => chain,
+    join: () => chain,
     orderBy: () => chain,
     orderByRaw: () => chain,
     first: async () => { settle(); return result[0]; },
@@ -72,9 +77,13 @@ function query(table) {
 query.raw = () => '1';
 
 database.getDb = () => query;
-redis.getRedis = () => ({ get: async () => null, set: async () => undefined });
+redis.getRedis = () => ({
+  get: async key => { if (failCache) throw new Error('synthetic cache unavailable'); return cache.get(key) ?? null; },
+  set: async (key, value) => { if (failCache) throw new Error('synthetic cache unavailable'); return cache.set(key, value); },
+});
 
 const projects = require('../dist/services/project.service');
+const canonical = require('../dist/services/sitemap.service');
 const { extractSubdomain } = require('../dist/middleware/subdomain');
 const { siteRoute } = require('../dist/routes/site');
 const { verifyDomainRoute } = require('../dist/routes/verify-domain');
@@ -110,6 +119,9 @@ function project(overrides = {}) {
 }
 
 beforeEach(() => {
+  delete process.env.RENDERER_CANONICAL_DOMAIN_MODE;
+  cache.clear();
+  failCache = false;
   rows.projects = [project()];
   rows.project_domain_redirects = [];
   rows.pages = ['/', '/about'].map((path) => ({
@@ -126,6 +138,8 @@ beforeEach(() => {
   rows.redirects = [];
   // The members-only gate asks once per site whether any path is gated; these sites have none.
   rows.site_page_access = [];
+  rows.site_post_access = [];
+  rows['posts as p'] = [];
   queried.length = 0;
   failures = () => null;
 });
@@ -134,6 +148,8 @@ after(async () => {
   if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   database.getDb = originals.getDb;
   redis.getRedis = originals.getRedis;
+  if (originalCanonicalMode === undefined) delete process.env.RENDERER_CANONICAL_DOMAIN_MODE;
+  else process.env.RENDERER_CANONICAL_DOMAIN_MODE = originalCanonicalMode;
 });
 
 async function request(host, path) {
@@ -313,4 +329,93 @@ test('before the extra-domain columns exist, old switch domains still 301 and ke
   assert.equal(response.status, 301);
   assert.equal(response.headers.location, 'https://www.new.test/about');
   assert.equal((await request('renderer.internal', '/verify-domain?domain=old.test')).status, 200);
+});
+
+
+test('canonical mode defaults to the existing www preference and rejects unknown configuration', () => {
+  assert.equal(canonical.resolveCanonicalDomainMode(), 'www-preferred');
+  assert.equal(canonical.resolveCanonicalDomainMode('primary-configured'), 'primary-configured');
+  assert.equal(canonical.primaryPublicHost(project()), 'www.new.test');
+  assert.equal(canonical.primaryPublicHost(project({ custom_domain_alt: null })), 'new.test');
+  for (const value of ['', 'primary', 'www', 'primary-configured\n', 'primary-configured ']) {
+    assert.throws(() => canonical.resolveCanonicalDomainMode(value), /RENDERER_CANONICAL_DOMAIN_MODE/);
+  }
+});
+
+test('invalid canonical mode refuses startup before opening a listener', () => {
+  const result = spawnSync(process.execPath, ['dist/index.js'], {
+    cwd: require('node:path').resolve(__dirname, '..'), encoding: 'utf8', timeout: 2000,
+    env: { PATH: process.env.PATH, NODE_ENV: 'test', PORT: '0', RENDERER_BIND_HOST: '127.0.0.1', RENDERER_CANONICAL_DOMAIN_MODE: 'invalid' },
+  });
+  assert.equal(result.status, 1); assert.match(result.stderr, /RENDERER_CANONICAL_DOMAIN_MODE/);
+  assert.doesNotMatch(result.stdout, /Site renderer listening/);
+});
+
+test('primary-configured serves the exact connected domain and redirects its alt with path/query intact', async () => {
+  process.env.RENDERER_CANONICAL_DOMAIN_MODE = 'primary-configured';
+  const served = await request('new.test', '/about');
+  assert.equal(served.status, 200); assert.match(served.body, new RegExp(PUBLISHED_MARKER));
+  assert.match(served.body, /<link rel="canonical" href="https:\/\/new\.test\/about">/);
+  assert.match(served.body, /<meta property="og:url" content="https:\/\/new\.test\/about">/);
+  const alt = await request('www.new.test', '/about?x=1&y=2');
+  assert.equal(alt.status, 301); assert.equal(alt.headers.location, 'https://new.test/about?x=1&y=2');
+  rows.project_domain_redirects = [{ id: 'r1', project_id: 'project-a', from_domain: 'former.test', kind: 'switch' }];
+  assert.equal((await request('former.test', '/about?x=1')).headers.location, 'https://new.test/about?x=1');
+});
+
+test('primary-configured preserves an explicitly connected www host and generated-host fallback', async () => {
+  process.env.RENDERER_CANONICAL_DOMAIN_MODE = 'primary-configured';
+  assert.equal(canonical.primaryPublicHost(project({ custom_domain: 'www.new.test', custom_domain_alt: 'new.test' })), 'www.new.test');
+  for (const mode of ['www-preferred', 'primary-configured']) {
+    process.env.RENDERER_CANONICAL_DOMAIN_MODE = mode;
+    rows.projects = [project({ custom_domain: null, custom_domain_alt: null })];
+    assert.equal(canonical.primaryPublicHost(rows.projects[0]), 'practice-a.sites.getalloro.com');
+    const response = await request('practice-a.sites.getalloro.com', '/about');
+    assert.equal(response.status, 200); assert.equal(response.headers.location, undefined);
+    assert.match(response.body, /rel="canonical" href="https:\/\/practice-a\.sites\.getalloro\.com\/about"/);
+  }
+});
+
+test('robots and sitemap rebuild wrong-host payloads using the existing invalidation keys', async () => {
+  cache.set('robots:project-a', 'stale legacy robots'); cache.set('sitemap:project-a', 'stale legacy sitemap');
+  for (const [mode, host] of [['www-preferred', 'www.new.test'], ['primary-configured', 'new.test'], ['www-preferred', 'www.new.test']]) {
+    process.env.RENDERER_CANONICAL_DOMAIN_MODE = mode;
+    const robots = await request(host, '/robots.txt'); const sitemap = await request(host, '/sitemap.xml');
+    assert.equal(robots.status, 200); assert.equal(sitemap.status, 200);
+    assert.equal(robots.body, `User-agent: *\nAllow: /\n\nSitemap: https://${host}/sitemap.xml\n`);
+    assert.ok(sitemap.body.includes(`<loc>https://${host}/about</loc>`));
+    assert.doesNotMatch(sitemap.body, /stale legacy/);
+  }
+  assert.deepEqual([...cache.keys()].sort(), ['robots:project-a', 'sitemap:project-a']);
+  rows.pages = rows.pages.filter(page => page.path !== '/about');
+  cache.delete('sitemap:project-a'); // The app's existing publication/SEO invalidation.
+  assert.doesNotMatch((await request('www.new.test', '/sitemap.xml')).body, /<loc>[^<]*\/about<\/loc>/);
+});
+
+
+test('same-host and valid empty sitemap caches stay usable while invalid payloads rebuild', async () => {
+  process.env.RENDERER_CANONICAL_DOMAIN_MODE = 'primary-configured';
+  const first = await request('new.test', '/sitemap.xml'); assert.equal(first.status, 200);
+  const pageReads = () => queried.filter(entry => entry.table === 'pages').length;
+  const before = pageReads();
+  assert.equal((await request('new.test', '/sitemap.xml')).body, first.body);
+  assert.equal(pageReads(), before, 'matching host uses the cached sitemap');
+  const empty = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n\n</urlset>\n';
+  cache.set('sitemap:project-a', empty);
+  assert.equal((await request('new.test', '/sitemap.xml')).body, empty);
+  assert.equal(pageReads(), before, 'valid empty XML needs no rebuild for another host');
+  for (const bad of ['invalid XML', empty.replace('</urlset>', '<url><loc>https://new.test/about</url>'),
+    first.body.replace('https://new.test/about', 'https://new.test.evil.test/about'),
+    first.body.replace('https://new.test/about', 'http://new.test/about')]) {
+    cache.set('sitemap:project-a', bad);
+    assert.equal((await request('new.test', '/sitemap.xml')).body, first.body);
+  }
+});
+
+
+test('persistent cache read/write errors still rebuild on the selected host', async () => {
+  process.env.RENDERER_CANONICAL_DOMAIN_MODE = 'primary-configured'; failCache = true;
+  const robots = await request('new.test', '/robots.txt'); const sitemap = await request('new.test', '/sitemap.xml');
+  assert.equal(robots.status, 200); assert.match(robots.body, /Sitemap: https:\/\/new\.test\/sitemap\.xml/);
+  assert.equal(sitemap.status, 200); assert.match(sitemap.body, /<loc>https:\/\/new\.test\/about<\/loc>/);
 });

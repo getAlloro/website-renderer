@@ -17,7 +17,9 @@ import { getDb } from './lib/db';
 import { closeRedis } from './lib/redis';
 import { wrapInLayout } from './templates/layout';
 import { resolveListenHost } from './lib/listenHost';
+import { resolveCanonicalDomainMode } from './services/sitemap.service';
 
+resolveCanonicalDomainMode(); // Reject invalid deployment configuration before opening a listener.
 const app = express();
 const localRuntime = process.env.ALLORO_WORKTREE_TEST_MODE === 'true';
 if (localRuntime && (process.env.DB_HOST !== '127.0.0.1' || process.env.DB_NAME !== 'alloro_test' || process.env.DB_SSL !== 'false')) throw new Error('Local renderer database guard refused.');

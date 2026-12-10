@@ -2,7 +2,7 @@
 
 This adapter restores `https://audit-dev.getalloro.com` on the **dev server only**. It never deploys
 production, changes DNS, or writes database rows. It preserves the existing production listener default.
-Canonical intent: Alloro `plans/12102026-members-only-events-and-booking/spec.html`, Rev 4 (P0).
+Canonical intent: Alloro `plans/12102026-members-only-events-and-booking/spec.html`, Rev 4 (P0) and Revs 6–7 (P0-C).
 
 The only mutable targets are `/var/www/alloro-dev-renderer/`, `/etc/alloro/dev-renderer.env`, the
 `SITE_RENDERER_IP` assignment in `/etc/alloro/dev.env`, and the existing Apache file
@@ -55,6 +55,15 @@ The app's corrected `SITE_RENDERER_IP=3.210.41.226` lets the normal DNS verifica
 The billing-exemption admin control, with a test reason, is available if the test org's go-live gate
 requires it. Do not change a customer or activate a paid service. Root keeps all fixture mail in the
 authorized QA inbox and performs the forms dev browser walk before any S0 shared-door refactor.
+
+The named dev runtime sets `RENDERER_CANONICAL_DOMAIN_MODE=primary-configured`, so the site's exact
+connected `custom_domain` stays canonical even when the app also adds a `www` counterpart without DNS.
+The renderer's default remains `www-preferred`; explicit `www-preferred` is also valid. Unknown or blank
+modes refuse startup. All redirects, canonical tags, `og:url`, robots and sitemap use the same host
+function. The established robots/sitemap cache keys stay unchanged for app invalidation; cached payloads
+are reused only when they match the selected host (a valid empty sitemap is host-independent). Generated
+site hostnames are unchanged.
+This is a deployment setting, with no client hostname special cases and no DNS or database edits.
 
 Check the real HTTPS page, sign-in cookie, same-site form request and dashboard answers. `inspect`
 proves infrastructure preconditions, not completed functional acceptance. Apache keeps the existing

@@ -18,6 +18,7 @@ test('runtime env uses only dev targets, a tiny pool and loopback, without unrel
   const { DEV, runtimeEnvironment } = await config; const source = await fixture();
   const env = runtimeEnvironment(source);
   assert.equal(env.RENDERER_BIND_HOST, '127.0.0.1'); assert.equal(env.DB_POOL_MAX, '2');
+  assert.equal(env.RENDERER_CANONICAL_DOMAIN_MODE, 'primary-configured');
   assert.equal(env.API_BASE_URL, DEV.appOrigin); assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(JSON.parse(JSON.stringify(env)).DB_PASSWORD, source.DB_PASSWORD);
   assert.equal(env.SITE_MEMBERS_RENDERER_SECRET, source.SITE_MEMBERS_RENDERER_SECRET);
