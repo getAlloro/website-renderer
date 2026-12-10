@@ -89,8 +89,8 @@ export async function waitForOwnedListener(getProcess = ownedProcess, check = re
   throw failure;
 }
 
-async function health() {
-  const response = await fetch(`${DEV.appOrigin}/api/health/db`, { signal: AbortSignal.timeout(10000), redirect: 'error' });
+async function health(signal = AbortSignal.timeout(10000)) {
+  const response = await fetch(`${DEV.appOrigin}/api/health/db`, { signal, redirect: 'error' });
   refuse(response.ok && (await response.json()).status === 'healthy', 'Refused: dev app health failed.');
   const addresses = await dns.resolve4(DEV.host);
   refuse(addresses.length > 0 && addresses.every(address => address === DEV.publicIp), 'Refused: fixture DNS does not point to the named dev host.');
@@ -290,6 +290,16 @@ export function verifyMemberRouteHealth(status, answer) {
   refuse(signedOut || unbound, 'Dev HTTPS member route health failed.');
 }
 
+/** Graceful reload can close a pooled connection; require a complete fresh check within 20 seconds. */
+export async function waitForHttpsHealth(check, pause = () => new Promise(resolve => setTimeout(resolve, 500))) {
+  const signal = AbortSignal.timeout(20000);
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try { return await check(signal); }
+    catch (error) { if (attempt === 9 || signal.aborted) throw error; }
+    await pause();
+  }
+}
+
 /** Injectable service boundaries let regressions exercise every late failure without touching a server. */
 export async function startManagedRuntime(commit, release, env, state, io = {
   save: value => json(STATE, value),
@@ -301,11 +311,11 @@ export async function startManagedRuntime(commit, release, env, state, io = {
   configure: () => applyManagedConfiguration(state),
   app: () => run('pm2', ['reload', 'signals-backend', '--update-env']),
   apache: () => run('sudo', ['-n', 'systemctl', 'reload', 'apache2']),
-  health: async () => {
-    await health();
-    const response = await fetch(`https://${DEV.host}/_members/session`, { signal: AbortSignal.timeout(10000), redirect: 'error' });
+  health: () => waitForHttpsHealth(async signal => {
+    await health(signal);
+    const response = await fetch(`https://${DEV.host}/_members/session`, { signal, redirect: 'error' });
     verifyMemberRouteHealth(response.status, await response.json());
-  },
+  }),
   activate: () => { activateLink(release); run('pm2', ['save']); },
 }) {
   let step = 'runtime-configuration';

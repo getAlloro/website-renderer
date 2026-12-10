@@ -185,3 +185,15 @@ test('test discovery passes explicit test files across Node versions and exclude
     assert.deepEqual(rendererTestFiles(root), ['tests/nested/a.test.cjs', 'tests/z.test.cjs']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+
+test('post-reload health retries the complete check and refuses persistent failure', async () => {
+  const { waitForHttpsHealth } = await deploy; let calls = 0; let pauses = 0;
+  await waitForHttpsHealth(async signal => {
+    assert.ok(signal instanceof AbortSignal); calls += 1; if (calls < 3) throw new Error('connection reset during reload');
+  }, async () => { pauses += 1; });
+  assert.equal(calls, 3); assert.equal(pauses, 2);
+  calls = 0; pauses = 0;
+  await assert.rejects(waitForHttpsHealth(async () => { calls += 1; throw new Error('persistent unhealthy TLS/API/proxy'); }, async () => { pauses += 1; }), /persistent unhealthy/);
+  assert.equal(calls, 10); assert.equal(pauses, 9);
+});

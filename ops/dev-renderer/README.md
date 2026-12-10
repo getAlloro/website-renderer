@@ -76,7 +76,7 @@ site bound only on dev; disconnect it through the admin control when retiring th
 
 `starting` and `start-failed` phases are saved before/after service changes, including the failing
 step. A late app/Apache reload or HTTPS-health failure therefore never records `started`; the
-original private baseline and explicit restore command remain usable.
+original private baseline and explicit restore command remain usable. Post-reload health retries the complete TLS/API/member response check at most ten times with a shared 20-second fetch deadline, because graceful reload can close a pooled connection; a persistent failure still refuses startup.
 
 If a command is interrupted or fails after starting, inspect its state and use `restore` before
 retrying. An exclusive operation lock prevents overlapping adapter operations. A leftover lock after
