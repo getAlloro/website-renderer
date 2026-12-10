@@ -62,10 +62,11 @@ export interface Project {
 
 // Members-only pages (site members). The renderer only reads these.
 
-/** The access rule covering a request path. No groups listed means every active member. */
+/** A page rule. A strict rule with no groups admits nobody; legacy empty rules admit all members. */
 export interface MemberPageAccess {
   gatedPath: string;
   groupIds: string[];
+  requireGroups: boolean;
 }
 
 /** A signed-in, active member of one site and the groups they are in. */

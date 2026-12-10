@@ -64,7 +64,15 @@ function fakeDb(table) {
     whereNotNull: () => chain,
     whereIn: () => chain,
     join: () => chain,
-    leftJoin: () => chain,
+    leftJoin: () => {
+      if (name === 'site_page_access') {
+        const links = tables.site_page_access_groups || [];
+        rows = rows.flatMap(row => links.length
+          ? links.map(link => ({ require_groups: false, ...row, group_id: link.group_id }))
+          : [{ require_groups: false, ...row, group_id: null }]);
+      }
+      return chain;
+    },
     select: () => chain,
     orderBy: () => chain,
     orderByRaw: () => chain,
@@ -382,7 +390,7 @@ test('gate: a visitor with no session is sent to sign in, before anything is ass
     const res = await request('GET', path);
     assert.equal(res.status, 302, path);
     assert.equal(res.headers.location, `/member-login?next=${next}`);
-    assert.equal(res.headers['cache-control'], 'no-store');
+    assert.equal(res.headers['cache-control'], 'private, no-store');
     assert.match(res.headers.vary, /Cookie/);
     assert.equal(res.text.includes('CONTENT_OF_'), false);
     assert.equal(res.text.includes('MEMBER_A'), false);
@@ -428,7 +436,7 @@ test('gate: a member outside the listed group gets the 403 page', async () => {
   const res = await request('GET', '/base-camp', { headers: MEMBER_COOKIE });
   assert.equal(res.status, 403);
   assert.match(res.text, /This page is for another group\./);
-  assert.equal(res.headers['cache-control'], 'no-store');
+  assert.equal(res.headers['cache-control'], 'private, no-store');
   assert.equal(res.text.includes('CONTENT_OF_'), false);
 
   tables.site_member_sessions = [{ member_id: 'm1', group_id: 'g-adc' }];
@@ -469,9 +477,14 @@ test('gate: a public artifact keeps its immutable public cache header', async ()
   assert.equal(/Cookie/.test(asset.headers.vary || ''), false);
 });
 
-test('gate: an unknown path under a members-only path is still a plain 404', async () => {
-  const res = await request('GET', '/base-camp/does-not-exist');
+test('gate: an unknown protected path asks visitors to sign in and gives authorized members a private 404', async () => {
+  assert.equal((await request('GET', '/base-camp/does-not-exist')).status, 302);
+  tables.site_member_sessions = [{ member_id: 'm1', group_id: null }];
+  const res = await request('GET', '/base-camp/does-not-exist', { headers: MEMBER_COOKIE });
   assert.equal(res.status, 404);
+  assert.equal(res.headers['cache-control'], 'private, no-store');
+  assert.equal(res.headers['x-robots-tag'], 'noindex, nofollow');
+  assert.match(res.headers.vary, /Cookie/);
 });
 
 test('sitemap leaves members-only pages out; robots.txt is untouched', async () => {

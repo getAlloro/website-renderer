@@ -41,7 +41,7 @@ import { renderPostBlockHtml } from '../utils/shortcodes';
 import { processTailwindCSS } from '../utils/tailwind';
 import { localizeVersionedImports } from '../utils/versionedImports';
 import { getApiBaseUrl } from '../lib/apiBaseUrl';
-import type { Project, Page, SeoData, Section } from '../types';
+import type { GateDecision, Project, Page, SeoData, Section } from '../types';
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
 
@@ -445,15 +445,22 @@ export async function assembleResolvedSinglePostHtml(
 async function enforceMemberGate(
   req: Request, res: Response, project: Project, pagePath: string, businessName: string | undefined
 ): Promise<'open' | 'allow' | 'handled'> {
-  const { decision } = await resolveMemberGate(project, pagePath, () => readMemberToken(req.headers.cookie));
-  if (decision === 'open' || decision === 'allow') return decision;
+  let decision: GateDecision;
+  try {
+    ({ decision } = await resolveMemberGate(project, pagePath, () => readMemberToken(req.headers.cookie)));
+  } catch (err) {
+    markMemberOnly(res);
+    throw err;
+  }
+  if (decision === 'open') return decision;
+  markMemberOnly(res);
+  if (decision === 'allow') return decision;
 
   if (decision === 'not-found') {
     res.status(404).type('html').send(pageNotFoundPage(businessName));
     return 'handled';
   }
 
-  res.set('Cache-Control', 'no-store').vary('Cookie');
   if (decision === 'sign-in') {
     res.redirect(302, buildSignInRedirect(pagePath, req.originalUrl.slice(req.path.length)));
     return 'handled';
@@ -462,7 +469,7 @@ async function enforceMemberGate(
   return 'handled';
 }
 
-/** Headers for anything served to a signed-in member: never cached, never shared, never indexed. */
+/** Headers for protected content and refusals: never cached, never shared, never indexed. */
 function markMemberOnly(res: Response): void {
   res.set('Cache-Control', 'private, no-store').set('X-Robots-Tag', 'noindex, nofollow').vary('Cookie');
 }
@@ -537,6 +544,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // Host resolution is a DB query per request (nothing caches it by hostname),
   // so a host becomes servable/redirecting the moment its row changes.
   let servingPendingDomain = false;
+  let servingRedirectDomain = false;
   if (!project && customDomain) {
     const pending = await getProjectByPendingDomain(customDomain);
     if (pending) {
@@ -552,9 +560,8 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
         // redirect row can never equal (the verified lookup would have matched);
         // the guard keeps that a hard no-loop guarantee.
         if (targetHost !== customDomain) {
-          res.set('Cache-Control', `public, max-age=${DOMAIN_SWITCH_REDIRECT_MAX_AGE_SECONDS}`);
-          res.redirect(301, `https://${targetHost}${req.originalUrl}`);
-          return;
+          project = target;
+          servingRedirectDomain = true;
         }
       }
     }
@@ -580,6 +587,17 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
 
   const businessName = getBusinessName(project);
   const servingHost = primaryPublicHost(project);
+  // A retained private path remains protected even without a current page. Resolve once,
+  // before any redirect, missing-page response, content read or artifact fetch can escape.
+  const pageGate = await enforceMemberGate(req, res, project, pagePath, businessName);
+  if (pageGate === 'handled') return;
+  const memberOnly = pageGate === 'allow';
+
+  if (servingRedirectDomain) {
+    if (!memberOnly) res.set('Cache-Control', `public, max-age=${DOMAIN_SWITCH_REDIRECT_MAX_AGE_SECONDS}`);
+    res.redirect(301, `https://${servingHost}${req.originalUrl}`);
+    return;
+  }
 
   // Host unification: a custom-domain site answers on BOTH its bare domain and
   // its www variant with 200, so Google sees duplicate www/non-www copies.
@@ -618,7 +636,12 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
     return;
   }
   if (pagePath === '/sitemap.xml') {
-    res.type('application/xml').send(await buildSitemapXml(project));
+    try {
+      res.type('application/xml').send(await buildSitemapXml(project));
+    } catch (err) {
+      markMemberOnly(res);
+      throw err;
+    }
     return;
   }
 
@@ -640,18 +663,9 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // Get the page content
   const page = await getPageToRender(project.id, pagePath);
 
-  // Members-only gate for a resolved page (normal or artifact), before any assembly.
-  let memberOnly = false;
-  if (page) {
-    const gate = await enforceMemberGate(req, res, project, pagePath, businessName);
-    if (gate === 'handled') return;
-    memberOnly = gate === 'allow';
-  }
-
   // Artifact page: serve the React app with header/footer/SEO injection
   if (page && page.page_type === 'artifact') {
     const html = await assembleArtifactHtml(project, page, servingHost);
-    if (memberOnly) markMemberOnly(res);
     res.type('html').send(memberOnly ? forceNoindex(html) : html);
     return;
   }
@@ -660,17 +674,13 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
     // Try artifact asset sub-request (e.g., /calculator/assets/index-abc.js)
     const artifactMatch = await getArtifactPageByPrefix(project.id, pagePath);
     if (artifactMatch && artifactMatch.page.artifact_s3_prefix) {
-      // Members-only gate for an artifact app's own files, before the file is fetched.
-      const gate = await enforceMemberGate(req, res, project, pagePath, businessName);
-      if (gate === 'handled') return;
       const asset = await fetchArtifactAsset(
         artifactMatch.page.artifact_s3_prefix,
         artifactMatch.subPath
       );
       if (asset) {
         res.type(asset.contentType);
-        if (gate === 'allow') markMemberOnly(res);
-        else res.set('Cache-Control', 'public, max-age=31536000, immutable');
+        if (!memberOnly) res.set('Cache-Control', 'public, max-age=31536000, immutable');
         res.send(asset.buffer);
         return;
       }
@@ -698,10 +708,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
         return;
       }
       if (singlePost) {
-        // A post whose path lies under a members-only path is gated by that path too.
-        const pathGate = await enforceMemberGate(req, res, project, pagePath, businessName);
-        if (pathGate === 'handled') return;
-        const gate = pathGate === 'allow' || postGate.outcome === 'allow' ? 'allow' : 'open';
+        const gate = memberOnly || postGate.outcome === 'allow' ? 'allow' : 'open';
         const readiness = await generationPostReadinessMarker(project, singlePost.postType.id, singlePost.post.id, pagePath);
         // The lesson hook (Mark as complete, attached files): only on a members-only post the post
         // gate let this member open, on a site with courses on. That response is private and no-store.

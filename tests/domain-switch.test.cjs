@@ -29,7 +29,7 @@ function matches(column, value) {
 }
 
 function query(table) {
-  const name = table.replace(/^website_builder\./, '');
+  const name = table.replace(/^website_builder\./, '').replace(/ as \w+$/, '');
   assert.ok(Object.hasOwn(rows, name), `Unexpected query table: ${table}`);
   const columns = new Set();
   let result = rows[name];
@@ -62,6 +62,7 @@ function query(table) {
     whereIn: (column, values) => { track(column); result = result.filter((row) => values.includes(row[column])); return chain; },
     whereNull: (column) => { track(column); result = result.filter((row) => row[column] == null); return chain; },
     whereNotNull: (column) => { track(column); result = result.filter((row) => row[column] != null); return chain; },
+    leftJoin: () => chain,
     select: () => chain,
     join: () => chain,
     orderBy: () => chain,
@@ -136,10 +137,10 @@ beforeEach(() => {
   rows.header_footer_code = [];
   rows.website_integrations = [];
   rows.redirects = [];
-  // The members-only gate asks once per site whether any path is gated; these sites have none.
+  // Fresh page ACL reads find no members-only paths on these sites.
   rows.site_page_access = [];
   rows.site_post_access = [];
-  rows['posts as p'] = [];
+  rows.posts = [];
   queried.length = 0;
   failures = () => null;
 });

@@ -28,7 +28,7 @@ function matches(column, value) {
 }
 
 function query(table) {
-  const name = table.replace(/^website_builder\./, '');
+  const name = table.replace(/^website_builder\./, '').replace(/ as \w+$/, '');
   assert.ok(Object.hasOwn(rows, name), `Unexpected query table: ${table}`);
   let result = rows[name];
   const chain = {
@@ -52,6 +52,7 @@ function query(table) {
     },
     whereNull: (column) => { result = result.filter((row) => row[column] == null); return chain; },
     whereNotNull: (column) => { result = result.filter((row) => row[column] != null); return chain; },
+    leftJoin: () => chain,
     select: () => chain,
     orderBy: () => chain,
     orderByRaw: (sql) => {

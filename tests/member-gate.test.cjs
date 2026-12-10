@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { beforeEach, test } = require('node:test');
 
 // Site members, renderer side: the pure pieces of the members-only gate, and the
-// promise that a site with no members-only paths pays nothing for it.
+// promise that public paths never read member cookies or sessions.
 const database = require('../dist/lib/db');
 const {
   MEMBER_COOKIE_NAME,
@@ -393,6 +393,15 @@ let failWith = null;
 
 function fakeDb(table) {
   const name = String(table).replace(/^website_builder\./, '').replace(/ as \w+$/, '');
+  const rows = () => {
+    const base = tables[name] || [];
+    if (name !== 'site_page_access') return base;
+    // Legacy fixture rows use the migration's false default. New strict tests set true.
+    const links = tables.site_page_access_groups || [];
+    return base.flatMap(row => links.length
+      ? links.map(link => ({ require_groups: false, ...row, group_id: link.group_id }))
+      : [{ require_groups: false, ...row, group_id: null }]);
+  };
   const chain = {
     where: () => chain,
     whereNull: () => chain,
@@ -402,12 +411,12 @@ function fakeDb(table) {
     first: async () => {
       calls.push(name);
       if (failWith) throw failWith;
-      return (tables[name] || [])[0];
+      return rows()[0];
     },
     then: (resolve, reject) => {
       calls.push(name);
       if (failWith) return Promise.reject(failWith).then(resolve, reject);
-      return Promise.resolve(tables[name] || []).then(resolve, reject);
+      return Promise.resolve(rows()).then(resolve, reject);
     },
   };
   for (const method of ['insert', 'update', 'del', 'delete', 'truncate', 'increment', 'decrement', 'upsert', 'merge']) {
@@ -431,36 +440,35 @@ function tokenReader(token) {
   return reader;
 }
 
-test('zero cost for an ordinary site: switch off + no access rows = one probe a minute, then nothing', async () => {
+test('ordinary and switch-off pages read fresh ACLs without reading cookies or sessions', async () => {
   const project = { id: 'plain-site', members_enabled: false };
   const reader = tokenReader(TOKEN);
-
-  assert.deepEqual(await access.resolveMemberGate(project, '/about', reader), { decision: 'open', access: null });
-  assert.deepEqual(calls, ['site_page_access'], 'the first request asks once whether the site has any members-only path');
-
-  calls.length = 0;
   for (const path of ['/', '/about', '/base-camp', '/tools/assets/app.js', '/articles/post']) {
     assert.deepEqual(await access.resolveMemberGate(project, path, reader), { decision: 'open', access: null });
   }
   assert.deepEqual(await access.listGatedPaths(project), []);
-  assert.deepEqual(calls, [], 'no database call at all while the memo holds');
-  assert.equal(reader.reads, 0, 'the cookie is never read for a public page');
-
-  // A project row from before the app migration has no members_enabled at all: same as off.
   assert.deepEqual(await access.resolveMemberGate({ id: 'plain-site' }, '/about', reader), { decision: 'open', access: null });
-  assert.deepEqual(calls, []);
+  assert.equal(calls.length, 7, 'fresh rule lookup per request, including sitemap and absent Members flag');
+  assert.equal(calls.every(table => table === 'site_page_access'), true);
+  assert.equal(reader.reads, 0);
 });
 
-test('the memo is per site and lasts 60 seconds', async () => {
-  const now = 1_000_000;
-  assert.equal(await access.hasAnyPageAccess('site-a', now), false);
-  assert.equal(await access.hasAnyPageAccess('site-a', now + 59_999), false);
-  assert.deepEqual(calls, ['site_page_access']);
-  assert.equal(await access.hasAnyPageAccess('site-b', now), false);
-  assert.equal(calls.length, 2);
-  tables.site_page_access = [{ id: 'a1', path: '/base-camp' }];
-  assert.equal(await access.hasAnyPageAccess('site-a', now + 60_000), true, 'asked again once the minute is up');
-  assert.equal(calls.length, 3);
+test('page-specific strict mode preserves every legacy decision except strict empty allow', () => {
+  const member = { memberId: 'm', groupIds: ['g'] };
+  for (const requireGroups of [false, true]) {
+    for (const groupIds of [[], ['g'], ['other']]) {
+      for (const isMembersEnabled of [false, true]) {
+        for (const currentMember of [null, member]) {
+          const rule = { gatedPath: '/path', groupIds, requireGroups };
+          const input = { access: rule, isMembersEnabled, member: currentMember };
+          const legacy = access.decideGate(input);
+          const expected = requireGroups && groupIds.length === 0 && legacy === 'allow' ? 'forbidden' : legacy;
+          assert.equal(access.decidePageGate(input), expected, JSON.stringify(input));
+        }
+      }
+    }
+  }
+  assert.equal(access.decidePageGate({ access: null, isMembersEnabled: false, member }), 'open');
 });
 
 test('never-gated paths skip every lookup, even on a members-enabled site', async () => {
@@ -508,7 +516,7 @@ test('members-enabled site: public page does no cookie work; members-only page c
   assert.equal((await access.resolveMemberGate(project, '/base-camp/adc', tokenReader(TOKEN))).decision, 'forbidden');
   tables.site_member_sessions = [{ member_id: 'm1', group_id: 'g-member' }, { member_id: 'm1', group_id: 'g-adc' }];
   const allowed = await access.resolveMemberGate(project, '/base-camp/adc/', tokenReader(TOKEN));
-  assert.deepEqual(allowed, { decision: 'allow', access: { gatedPath: '/base-camp/adc', groupIds: ['g-adc'] } });
+  assert.deepEqual(allowed, { decision: 'allow', access: { gatedPath: '/base-camp/adc', groupIds: ['g-adc'], requireGroups: false } });
 
   // A member in no group at all still opens a path that lists no groups.
   tables.site_page_access_groups = [];
@@ -523,7 +531,7 @@ test('a hash that is not 64 hex characters is never sent to the database', async
   assert.deepEqual(calls, []);
 });
 
-test('tables not deployed yet (42P01): nothing is members-only, warned once', async () => {
+test('page schema failures throw while the existing missing-session fallback is retained', async () => {
   failWith = Object.assign(new Error('relation "website_builder.site_page_access" does not exist'), { code: '42P01' });
   const warnings = [];
   const originalWarn = console.warn;
@@ -531,10 +539,9 @@ test('tables not deployed yet (42P01): nothing is members-only, warned once', as
   try {
     for (const enabled of [true, false, undefined]) {
       access.resetMemberAccessMemo();
-      const result = await access.resolveMemberGate({ id: 'p', members_enabled: enabled }, '/base-camp', tokenReader(TOKEN));
-      assert.deepEqual(result, { decision: 'open', access: null });
+      await assert.rejects(access.resolveMemberGate({ id: 'p', members_enabled: enabled }, '/base-camp', tokenReader(TOKEN)), { code: '42P01' });
     }
-    assert.deepEqual(await access.listGatedPaths({ id: 'p', members_enabled: true }), []);
+    await assert.rejects(access.listGatedPaths({ id: 'p', members_enabled: true }), { code: '42P01' });
     assert.equal(await access.getMemberForSession('p', access.hashSessionToken(TOKEN)), null);
   } finally {
     console.warn = originalWarn;

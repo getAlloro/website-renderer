@@ -17,7 +17,7 @@ const timers = [];
 
 function query(table) {
   tablesQueried.push(table);
-  const name = table.replace(/^website_builder\./, '');
+  const name = table.replace(/^website_builder\./, '').replace(/ as \w+$/, '');
   let result = rows[name] || [];
   const chain = {
     where: (column, value) => {

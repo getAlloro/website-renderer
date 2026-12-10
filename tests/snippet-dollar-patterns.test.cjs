@@ -85,7 +85,7 @@ test('form badge reads "Powered by Alloro® Protect"', () => {
 // Artifact pages (uploaded app builds) splice snippets in src/routes/site.ts.
 const rows = {};
 function query(table) {
-  const name = table.replace(/^website_builder\./, '');
+  const name = table.replace(/^website_builder\./, '').replace(/ as \w+$/, '');
   let result = rows[name] || [];
   const filter = (column, value) => {
     const criteria = typeof column === 'string' ? { [column]: value } : column;
@@ -109,6 +109,7 @@ function query(table) {
     whereIn: (column, values) => { result = result.filter((row) => values.includes(row[column])); return chain; },
     whereNull: (column) => { result = result.filter((row) => row[column] == null); return chain; },
     whereNotNull: (column) => { result = result.filter((row) => row[column] != null); return chain; },
+    leftJoin: () => chain,
     select: () => chain,
     orderBy: () => chain,
     orderByRaw: () => { result = [...result].sort((left, right) => right.path.length - left.path.length); return chain; },
