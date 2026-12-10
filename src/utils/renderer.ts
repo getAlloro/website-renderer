@@ -119,6 +119,19 @@ function buildFormScript(projectId: string, apiBase: string): string {
       lbl.style.cssText='font-size:12px;line-height:1.4;color:'+dColor+';font-family:system-ui,sans-serif;text-underline-offset:2px;';
       badge.appendChild(svg);badge.appendChild(lbl);
       form.parentNode.insertBefore(badge,form.nextSibling);
+      // The drawn photo picker (form photo uploads, Rev 2): the browser's own file control is hidden, so this
+      // writes the chosen names beside 'Add photos' and rings the picker box while the input has keyboard focus.
+      form.querySelectorAll('[data-file-picker]').forEach(function(pick){
+        var fi=pick.querySelector('input[type="file"]');var names=pick.querySelector('[data-file-names]');
+        if(!fi||!names)return;
+        var empty=names.textContent;
+        var show=function(){var n=fi.files?fi.files.length:0;names.textContent=n===0?empty:(n===1?fi.files[0].name:n+' photos chosen');};
+        var ring=function(on){pick.style.outline=on?'3px solid currentColor':'';pick.style.outlineOffset=on?'2px':'';};
+        fi.addEventListener('change',show);
+        form.addEventListener('reset',function(){setTimeout(show,0);});
+        fi.addEventListener('focus',function(){var kb=true;try{kb=fi.matches(':focus-visible');}catch(_e){}ring(kb);});
+        fi.addEventListener('blur',function(){ring(false);});
+      });
       form.addEventListener('submit',function(e){
         e.preventDefault();
         var formName=form.getAttribute('data-form-name')||form.getAttribute('name')||'Contact Form';
