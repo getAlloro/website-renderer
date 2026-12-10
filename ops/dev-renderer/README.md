@@ -28,7 +28,7 @@ node ops/dev-renderer/deploy.mjs start --commit <full-reviewed-sha>
 ```
 
 `install` verifies dev-only API/DB settings, a read-only DB transaction, DNS, certificate, port/process
-ownership, then runs npm ci, the TypeScript build and the full renderer tests (two workers). Before writing managed
+ownership, then runs npm ci, the TypeScript build and all discovered `.test.cjs` renderer files (two workers, explicit paths for Node 20/22 compatibility). Before writing managed
 configuration it saves a private baseline. `start` checks again, starts only the named owned process,
 changes only the dev renderer-IP setting, tests Apache configuration before a graceful reload, and
 atomically activates the release link. Repeating the commands never duplicates the process or baseline.

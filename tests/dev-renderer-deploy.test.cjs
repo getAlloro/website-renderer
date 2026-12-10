@@ -173,3 +173,15 @@ test('infra health permits only an anonymous session or explicit empty unbound-s
     assert.throws(() => verifyMemberRouteHealth(status, body), /health failed/);
   }
 });
+
+
+test('test discovery passes explicit test files across Node versions and excludes support files', async () => {
+  const { rendererTestFiles } = await deploy;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'renderer-test-list-'));
+  try {
+    fs.mkdirSync(path.join(root, 'tests/nested'), { recursive: true });
+    assert.throws(() => rendererTestFiles(root), /no renderer test files/);
+    for (const file of ['z.test.cjs', 'support.cjs', 'nested/a.test.cjs', 'nested/data.json']) fs.writeFileSync(path.join(root, 'tests', file), '');
+    assert.deepEqual(rendererTestFiles(root), ['tests/nested/a.test.cjs', 'tests/z.test.cjs']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

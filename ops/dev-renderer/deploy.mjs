@@ -195,8 +195,19 @@ function testRun(cwd, files) {
   return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}` };
 }
 
+/** Explicit files work across the supported Node 20/22 runners; a directory argument does not. */
+export function rendererTestFiles(root) {
+  const walk = directory => fs.readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap(entry => {
+    const file = `${directory}/${entry.name}`;
+    return entry.isDirectory() ? walk(file) : entry.isFile() && entry.name.endsWith('.test.cjs') ? [file] : [];
+  });
+  const files = walk('tests').sort();
+  refuse(files.length > 0, 'Refused: no renderer test files were found.');
+  return files;
+}
+
 function checkedTests(commit, release) {
-  const current = testRun(release, ['tests/']);
+  const current = testRun(release, rendererTestFiles(release));
   fs.writeFileSync(`${DEV.root}/tests-${commit}.tap`, current.output, { mode: 0o600 });
   if (current.status === 0) return { status: 'passed', inherited: [] };
   const failures = testFailures(current.output, release);
@@ -229,7 +240,7 @@ async function install(commit) {
   installText(`${JSON.stringify(runtimeEnvironment(env), null, 2)}\n`, DEV.runtimeEnv, '600', 'ubuntu');
   fs.writeFileSync(`${release}/dev-runtime.cjs`, runtimeBootstrap(), { mode: 0o600 });
   json(`${release}/dev-process.json`, processConfiguration(release, process.execPath));
-  json(STATE, { ...state, phase: 'installed', checks: ['npm ci', 'npm run build', 'node --test tests/'], tests });
+  json(STATE, { ...state, phase: 'installed', checks: ['npm ci', 'npm run build', 'node --test <all .test.cjs files>'], tests });
   return { commit, phase: 'installed', rollback: `node ${release}/ops/dev-renderer/deploy.mjs restore --commit ${commit}` };
 }
 
