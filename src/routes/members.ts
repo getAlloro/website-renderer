@@ -46,6 +46,11 @@
  *
  * Members-only forms (getAlloro/alloro plans/12082026-member-form-group-gate, B6), private and no-store:
  *   POST   /_members/forms/submit                one answer to a form set to members or chosen groups
+ *   POST   /_members/agreements                  her agreements: Waiting, then Signed (contracts & agreements S2)
+ *   POST   /_members/agreements/open             one of her agreements, the frozen document
+ *   POST   /_members/agreements/sign             sign one: consent, typed name, the document hash
+ * The agreement routes forward only the named fields with the session cookie's token. Who she is and
+ * which agreements are hers are the app's decision. Each answer is private to her and never cached.
  * The form script sends a marked form here (form.service.ts stamps the marker). The app decides who may
  * send it (the session, her groups, which website owns the form); this route checks the shape of each
  * field, forwards ONLY the named fields with the session cookie's token and the visitor address, and
@@ -84,6 +89,9 @@ const SECRET_ENV = 'SITE_MEMBERS_RENDERER_SECRET';
 const SECRET_HEADER = 'x-alloro-renderer-secret';
 const SITE_HOST_HEADER = 'x-alloro-site-host';
 const VISITOR_IP_HEADER = 'x-alloro-visitor-ip';
+// The visitor's browser name, sent only on an agreement signature so the signed copy records her browser.
+const VISITOR_AGENT_HEADER = 'x-alloro-visitor-agent';
+const VISITOR_AGENT_MAX_LENGTH = 512;
 const MEMBER_TOKEN_HEADER = 'x-alloro-member-token';
 
 const MAX_EMAIL_LENGTH = 320;
@@ -136,12 +144,14 @@ interface UpstreamCall {
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
     | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
     | '/community/posts/report'
-    | '/forms/submit';
+    | '/forms/submit'
+    | '/agreements' | '/agreements/open' | '/agreements/sign';
   host: string;
   visitorIp: string | null;
+  visitorAgent?: string | null;
   token?: string | null;
   // Every route sends flat text except the form send, whose answers are one object of label → answer.
-  body?: Record<string, string | Record<string, unknown>>;
+  body?: Record<string, string | boolean | Record<string, unknown>>;
 }
 
 /**
@@ -159,6 +169,7 @@ async function callApp(call: UpstreamCall): Promise<{ status: number; envelope: 
     [SITE_HOST_HEADER]: call.host,
   };
   if (call.visitorIp) headers[VISITOR_IP_HEADER] = call.visitorIp;
+  if (call.visitorAgent) headers[VISITOR_AGENT_HEADER] = call.visitorAgent;
   if (call.token) headers[MEMBER_TOKEN_HEADER] = call.token;
 
   const controller = new AbortController();
@@ -715,6 +726,69 @@ membersRouter.post('/_members/forms/submit', async (req: Request, res: Response)
   }
   if (result.retryAfter && /^[0-9]{1,6}$/.test(result.retryAfter)) res.set('Retry-After', result.retryAfter);
   res.status(result.status).json(result.envelope);
+});
+
+// A document hash as the app sends it: 64 lower-case hex characters.
+const DOCUMENT_HASH_SHAPE = /^[0-9a-f]{64}$/;
+// Must match the app's typed-name limit for an agreement signature.
+const SIGNER_NAME_MAX_LENGTH = 200;
+
+/** Forward one agreement call with her session token. The answer is hers alone: never cached or indexed. */
+async function forwardAgreementCall(
+  req: Request,
+  res: Response,
+  path: '/agreements' | '/agreements/open' | '/agreements/sign',
+  body: Record<string, string | boolean>,
+): Promise<void> {
+  const ctx = context(req, res);
+  if (!ctx) return;
+  const agent = path === '/agreements/sign' ? (req.get('user-agent') ?? '').slice(0, VISITOR_AGENT_MAX_LENGTH) : '';
+  const result = await callApp({
+    method: 'POST', path, ...ctx, visitorAgent: agent || null, token: readMemberToken(req.headers.cookie), body,
+  });
+  if (!result) {
+    unavailable(res);
+    return;
+  }
+  if (result.retryAfter && /^[0-9]{1,6}$/.test(result.retryAfter)) res.set('Retry-After', result.retryAfter);
+  res.status(result.status).json(result.envelope);
+}
+
+function agreementPrivate(res: Response): void {
+  res.set('Cache-Control', 'private, no-store').set('X-Robots-Tag', 'noindex, nofollow').vary('Cookie');
+}
+
+membersRouter.post('/_members/agreements', async (req: Request, res: Response) => {
+  agreementPrivate(res);
+  await forwardAgreementCall(req, res, '/agreements', {});
+});
+
+membersRouter.post('/_members/agreements/open', async (req: Request, res: Response) => {
+  agreementPrivate(res);
+  const id = typeof req.body?.id === 'string' ? postId(req.body.id) : null;
+  if (!id) {
+    fail(res, 404, 'AGREEMENT_NOT_FOUND', 'This agreement is not available.');
+    return;
+  }
+  await forwardAgreementCall(req, res, '/agreements/open', { id });
+});
+
+membersRouter.post('/_members/agreements/sign', async (req: Request, res: Response) => {
+  agreementPrivate(res);
+  const id = typeof req.body?.id === 'string' ? postId(req.body.id) : null;
+  if (!id) {
+    fail(res, 404, 'AGREEMENT_NOT_FOUND', 'This agreement is not available.');
+    return;
+  }
+  const documentSha256 = typeof req.body?.documentSha256 === 'string' && DOCUMENT_HASH_SHAPE.test(req.body.documentSha256)
+    ? req.body.documentSha256
+    : null;
+  const typedName = boundedString(typeof req.body?.typedName === 'string' ? req.body.typedName.trim() : null, SIGNER_NAME_MAX_LENGTH);
+  if (!documentSha256 || req.body?.hasConsented !== true || !typedName) {
+    fail(res, 400, 'INVALID_REQUEST', 'Tick the box and type your full name to sign.');
+    return;
+  }
+  await forwardAgreementCall(req, res, '/agreements/sign', { id, documentSha256, hasConsented: true, typedName });
 });
 
 // Anything else under /_members is not a page: never let it fall through to the site route.
