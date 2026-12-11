@@ -25,6 +25,7 @@ import { listGatedPostIds, postGateCacheTag } from '../services/member-access.se
 import type { Project } from '../types';
 
 const API_CACHE_TTL = 120; // 2 minutes
+const POSTS_RESPONSE_SCHEMA = 'native-id-v1';
 
 // ---------------------------------------------------------------------------
 // Rate limiter — 30 requests/minute per IP, in-memory
@@ -125,7 +126,7 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
   // Cache check
   const redis = getRedis();
   const cacheKey = `api:posts:${project.id}:${postTypeSlug}:${hashParams([
-    String(page), String(perPage), order, orderBy,
+    POSTS_RESPONSE_SCHEMA, String(page), String(perPage), order, orderBy,
     cats.join(','), tags.join(','), ids.join(','), excIds.join(','),
     ...(specialty ? ['specialty', specialty] : []),
   ])}${postGateCacheTag(gatedPostIds)}`;
@@ -261,6 +262,7 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
     }
 
     return {
+      id: p.id,
       title: p.title,
       slug: p.slug,
       url: `/${postTypeSlug}/${p.slug}`,

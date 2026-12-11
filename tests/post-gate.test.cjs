@@ -224,7 +224,7 @@ function site({ membersEnabled = true, gated = true } = {}) {
       page('/', `<main>{{ post_block id='lesson-list' items='lessons' }}</main><footer>{{ menu id='main' }}</footer>`),
       page('/paged', `<main>{{ post_block id='lesson-list' items='lessons' paginate='numbered' per_page='1' }}</main>`),
     ],
-    post_types: [{ id: 'pt-lessons', template_id: 'tpl-1', slug: 'lessons', name: 'Lessons', single_template: [] }],
+    post_types: [{ id: 'pt-lessons', template_id: 'tpl-1', slug: 'lessons', name: 'Lessons', single_template: [{ name: 'post', content: '<h1>{{post.title}}</h1><a data-native-inquiry href="/inquiry?consultant={{post.id}}">Ask</a>{{post.content}}' }] }],
     posts: [
       post('p-open-1', 'welcome', 'OPEN_ONE'),
       post('p-open-2', 'basics', 'OPEN_TWO'),
@@ -233,7 +233,7 @@ function site({ membersEnabled = true, gated = true } = {}) {
     ],
     post_blocks: [{
       template_id: 'tpl-1', slug: 'lesson-list', post_type_slug: 'lessons',
-      sections: [{ name: 'list', content: '<ul>{{start_post_loop}}<li>{{post.title}} {{post.url}}</li>{{end_post_loop}}</ul>' }],
+      sections: [{ name: 'list', content: '<ul>{{start_post_loop}}<li data-native-post-id="{{post.id}}">{{post.title}} {{post.url}}</li>{{end_post_loop}}</ul>' }],
     }],
     menus: [{ id: 'menu-1', project_id: PROJECT, slug: 'main' }],
     menu_items: [{
@@ -477,6 +477,7 @@ test('single post, members switch off: a members-only post is a 404 for everyone
   const openRes = await get('/lessons/welcome');
   assert.equal(openRes.status, 200);
   assert.match(openRes.text, /OPEN_ONE_BODY/);
+  assert.match(openRes.text, /href="\/inquiry\?consultant=p-open-1"/);
 });
 
 // ---------------------------------------------------------------------------
@@ -533,6 +534,7 @@ test('post list on a public page: members-only posts are not in the HTML, cold, 
   assert.equal(cold.status, 200);
   assert.match(cold.text, /OPEN_ONE_TITLE \/lessons\/welcome/);
   assert.match(cold.text, /OPEN_TWO_TITLE \/lessons\/basics/);
+  assert.match(cold.text, /data-native-post-id="p-open-1"/);
   assertNoGatedPost(cold.text, 'the page');
 
   const written = keysOf('set', 'posts:');
@@ -790,5 +792,5 @@ test('native specialty GET controls use public used terms and isolate concurrent
   assert.deepEqual(JSON.parse(sender.inquiryRequests[0].options.body).contents, { Message: 'Synthetic public question' });
   const warm = await get('/specialty?specialty=fundraising'); assert.equal(warm.text, fund.text);
   const feed = await get('/api/posts/demo/lessons?specialty=fundraising&per_page=1');
-  assert.equal(feed.status, 200); assert.equal(feed.json.total, 1); assert.deepEqual(feed.json.posts.map(post => post.slug), ['welcome']);
+  assert.equal(feed.status, 200); assert.equal(feed.json.total, 1); assert.deepEqual(feed.json.posts.map(post => post.slug), ['welcome']); assert.equal(feed.json.posts[0].id, 'p-open-1');
 });

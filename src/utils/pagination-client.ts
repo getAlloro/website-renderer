@@ -20,6 +20,7 @@ function starsHtml(n){n=Math.round(Number(n)||0);var h='';for(var i=1;i<=5;i++){
 function renderItem(tpl,item,type){
   var html=tpl;
   if(type==='post'){
+    html=html.replace(/\\{\\{post\\.id\\}\\}/g,function(){return esc(item.id)});
     html=html.replace(/\\{\\{post\\.title\\}\\}/g,function(){return esc(item.title)});
     html=html.replace(/\\{\\{post\\.slug\\}\\}/g,function(){return esc(item.slug)});
     html=html.replace(/\\{\\{post\\.url\\}\\}/g,function(){return esc(item.url)});

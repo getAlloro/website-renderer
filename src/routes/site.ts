@@ -375,6 +375,7 @@ export async function assembleResolvedSinglePostHtml(
 
   // Replace {{post.*}} tokens in each section's content
   const postData = {
+    id: post.id || '',
     title: post.title || '',
     slug: post.slug || '',
     url: `/${postType.slug}/${post.slug}`,

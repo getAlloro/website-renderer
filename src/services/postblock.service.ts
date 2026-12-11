@@ -29,6 +29,7 @@ interface PostBlockRow {
 }
 
 interface PostRow {
+  id: string;
   title: string;
   slug: string;
   content: string;
@@ -380,6 +381,7 @@ export async function resolvePostBlocks(
     const postTypeSlug = block.post_type_slug;
     const renderedPosts = posts.map((post) =>
       renderPostBlockHtml(template, {
+        id: post.id,
         title: post.title,
         slug: post.slug,
         url: `/${postTypeSlug}/${post.slug}`,

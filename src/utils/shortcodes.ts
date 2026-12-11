@@ -150,6 +150,8 @@ function wrapPostContent(html: string): string {
  * Post token data shape used for conditional rendering and token replacement.
  */
 export interface PostTokenData {
+  /** Native scoped record identity; legacy caller data may omit it. */
+  id?: string;
   title: string;
   slug: string;
   url: string;
@@ -339,6 +341,7 @@ export function renderPostBlockHtml(
   // Values go in through a function so $$, $& and $' in post text stay literal.
 
   let html = processed
+    .replace(/\{\{post\.id\}\}/g, () => escapeHtml(post.id || ''))
     .replace(/\{\{post\.title\}\}/g, () => escapeHtml(post.title))
     .replace(/\{\{post\.slug\}\}/g, () => escapeHtml(post.slug))
     .replace(/\{\{post\.url\}\}/g, () => escapeHtml(post.url))
