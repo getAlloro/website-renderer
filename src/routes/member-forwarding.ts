@@ -4,6 +4,8 @@ import { getApiBaseUrl } from '../lib/apiBaseUrl';
 import { hostWithoutPort, readMemberToken, resolveVisitorIp } from '../middleware/memberSession';
 import type { MemberDoorBody } from './member-door-inputs';
 import type { MembershipDoorBody, MembershipDoorPath } from './membership-door-inputs';
+import type { WorkspaceBody, WorkspaceJsonPath } from './workspace-door-inputs';
+import type { ProfileJsonPath } from './profile-door-inputs';
 
 const APP_PATH = '/api/site-members-public';
 const UPSTREAM_TIMEOUT_MS = 10_000;
@@ -27,6 +29,8 @@ export interface Envelope {
 }
 
 export function fail(res: Response, status: number, code: string, message: string): void {
+  // Advertise closure before rejecting a body we have deliberately not finished reading.
+  if (res.req && !res.req.complete) res.set('Connection', 'close');
   res.status(status).json({ success: false, data: null, error: { code, message } } satisfies Envelope);
 }
 
@@ -59,7 +63,7 @@ export interface UpstreamCall {
     | '/community/posts/report'
     | '/forms/submit'
     | '/agreements' | '/agreements/open' | '/agreements/sign'
-    | MemberDoorPath | MembershipDoorPath;
+    | MemberDoorPath | MembershipDoorPath | WorkspaceJsonPath | ProfileJsonPath;
   host: string;
   visitorIp: string | null;
   visitorAgent?: string | null;
@@ -69,7 +73,7 @@ export interface UpstreamCall {
   /** Read only from the renderer's own enrollment cookie; never a browser-provided header. */
   enrollmentToken?: string | null;
   // Legacy payloads retain their types; new door inputs are separately whitelisted and typed.
-  body?: Record<string, string | boolean | Record<string, unknown>> | MemberDoorBody | MembershipDoorBody;
+  body?: Record<string, string | boolean | Record<string, unknown>> | MemberDoorBody | MembershipDoorBody | WorkspaceBody;
 }
 
 /**
@@ -137,7 +141,7 @@ export function requireMemberCookie(req: Request, res: Response, next: NextFunct
 }
 
 /** The new paths require the complete protocol; existing callApp consumers retain their legacy check. */
-function isCompleteEnvelope(value: Envelope): boolean {
+export function isCompleteEnvelope(value: Envelope): boolean {
   if (!Object.prototype.hasOwnProperty.call(value, 'data')) return false;
   if (value.success) return value.error === null;
   return value.data === null && value.error !== null && typeof value.error === 'object'

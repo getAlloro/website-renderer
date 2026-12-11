@@ -25,6 +25,7 @@ import { listGatedPostIds, postGateCacheTag } from '../services/member-access.se
 import type { Project } from '../types';
 
 const API_CACHE_TTL = 120; // 2 minutes
+const POSTS_RESPONSE_SCHEMA = 'native-id-v1';
 
 // ---------------------------------------------------------------------------
 // Rate limiter — 30 requests/minute per IP, in-memory
@@ -112,6 +113,7 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
     : 'created_at';
 
   const cats = parseCommaSeparated(req.query.cats);
+  const specialty = typeof req.query.specialty === 'string' ? req.query.specialty.trim() : '';
   const tags = parseCommaSeparated(req.query.tags);
   const ids = parseCommaSeparated(req.query.ids);
   const excIds = parseCommaSeparated(req.query.exc_ids);
@@ -124,8 +126,9 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
   // Cache check
   const redis = getRedis();
   const cacheKey = `api:posts:${project.id}:${postTypeSlug}:${hashParams([
-    String(page), String(perPage), order, orderBy,
+    POSTS_RESPONSE_SCHEMA, String(page), String(perPage), order, orderBy,
     cats.join(','), tags.join(','), ids.join(','), excIds.join(','),
+    ...(specialty ? ['specialty', specialty] : []),
   ])}${postGateCacheTag(gatedPostIds)}`;
 
   try {
@@ -159,13 +162,15 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
     if (excIds.length > 0) {
       query = query.whereNotIn('posts.slug', excIds);
     }
-    if (cats.length > 0) {
+    for (const categorySlugs of [cats, specialty ? [specialty] : []]) {
+      if (!categorySlugs.length) continue;
       query = query.whereExists(function (this: any) {
         this.select(db.raw('1'))
           .from('post_category_assignments')
           .join('post_categories', 'post_category_assignments.category_id', 'post_categories.id')
           .whereRaw('post_category_assignments.post_id = posts.id')
-          .whereIn('post_categories.slug', cats);
+          .whereRaw('post_categories.post_type_id = posts.post_type_id')
+          .whereIn('post_categories.slug', categorySlugs);
       });
     }
     if (tags.length > 0) {
@@ -257,6 +262,7 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
     }
 
     return {
+      id: p.id,
       title: p.title,
       slug: p.slug,
       url: `/${postTypeSlug}/${p.slug}`,

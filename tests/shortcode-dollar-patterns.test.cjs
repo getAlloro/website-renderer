@@ -51,6 +51,7 @@ const { resolvePostBlocks } = require('../dist/services/postblock.service');
 const { resolveReviewBlocks } = require('../dist/services/review.service');
 const { resolveMenus } = require('../dist/services/menu.service');
 const { renderPage } = require('../dist/utils/renderer');
+const { withAlloroCredit } = require('../dist/utils/alloro-credit');
 const { getPaginationScript } = require('../dist/utils/pagination-client');
 
 // escapeHtml turns ' into &#39;, so the review text below reaches the page as
@@ -148,7 +149,9 @@ test('page and single-post sections keep $ patterns through the {{slot}} splice'
     [{ name: 'post', content: POST_CONTENT }]
   );
 
-  assert.equal(html, `<html><body><header>H</header>\n${POST_CONTENT}\n<footer>F</footer></body></html>`);
+  const footer = withAlloroCredit('<footer>F</footer>', POST_CONTENT);
+  assert.equal(html, `<html><body><header>H</header>\n${POST_CONTENT}\n${footer}</body></html>`);
+  assert.equal(count(html, 'data-alloro-credit'), 1);
 });
 
 test('the browser pagination renderer keeps $ patterns verbatim on page 2+', () => {
