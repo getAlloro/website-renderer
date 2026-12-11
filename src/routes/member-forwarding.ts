@@ -5,6 +5,7 @@ import { hostWithoutPort, readMemberToken, resolveVisitorIp } from '../middlewar
 import type { MemberDoorBody } from './member-door-inputs';
 import type { MembershipDoorBody, MembershipDoorPath } from './membership-door-inputs';
 import type { WorkspaceBody, WorkspaceJsonPath } from './workspace-door-inputs';
+import type { ProfileJsonPath } from './profile-door-inputs';
 
 const APP_PATH = '/api/site-members-public';
 const UPSTREAM_TIMEOUT_MS = 10_000;
@@ -62,7 +63,7 @@ export interface UpstreamCall {
     | '/community/posts/report'
     | '/forms/submit'
     | '/agreements' | '/agreements/open' | '/agreements/sign'
-    | MemberDoorPath | MembershipDoorPath | WorkspaceJsonPath;
+    | MemberDoorPath | MembershipDoorPath | WorkspaceJsonPath | ProfileJsonPath;
   host: string;
   visitorIp: string | null;
   visitorAgent?: string | null;

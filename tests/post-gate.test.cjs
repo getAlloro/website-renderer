@@ -58,6 +58,7 @@ function fakeDb(tableExpression) {
   let countAs = null;
   let limit = null;
   let offset = 0;
+  let categoryChoices = false;
 
   const equal = (column, value) => {
     const key = columnOf(table, column);
@@ -65,6 +66,10 @@ function fakeDb(tableExpression) {
   };
   const run = () => {
     queried.push(table);
+    if (categoryChoices) return [...new Map(rows.flatMap(post => (tables.post_category_assignments || [])
+      .filter(link => link.post_id === post.id).flatMap(link => (tables.post_categories || [])
+        .filter(cat => cat.id === link.category_id && cat.post_type_id === post.post_type_id)
+        .map(cat => [cat.slug, { slug: cat.slug, name: cat.name }])))).values()];
     if (countAs) return [{ [countAs]: String(rows.length) }];
     const sliced = rows.slice(offset);
     return limit === null ? sliced : sliced.slice(0, limit);
@@ -93,12 +98,21 @@ function fakeDb(tableExpression) {
       rows = rows.filter((row) => row[key] !== null && row[key] !== undefined);
       return chain;
     },
-    whereExists: () => chain,
+    whereExists: (predicate) => {
+      let slugs;
+      const sub = { select: () => sub, from: () => sub, join: () => sub, whereRaw: () => sub, whereColumn: () => sub,
+        whereIn: (column, values) => { if (column === 'post_categories.slug') slugs = values; return sub; } };
+      predicate.call(sub);
+      if (slugs) rows = rows.filter(post => (tables.post_category_assignments || []).some(link => link.post_id === post.id
+        && (tables.post_categories || []).some(cat => cat.id === link.category_id && cat.post_type_id === post.post_type_id && slugs.includes(cat.slug))));
+      return chain;
+    },
+    whereColumn: () => chain,
     whereRaw: () => chain,
     join: () => chain,
     leftJoin: () => chain,
     select: () => chain,
-    distinct: () => chain,
+    distinct: (...columns) => { categoryChoices = columns.includes('post_categories.slug'); return chain; },
     orderBy: () => chain,
     orderByRaw: () => chain,
     limit: (value) => { limit = value; return chain; },
@@ -742,4 +756,32 @@ test('lesson hook, pure: a template that never prints the content still gets it 
   const original = { id: 'p1', content: '<p>x</p>' };
   assert.equal(lessonHook.withLessonHook(original).content, `<p>x</p>${hook}`);
   assert.equal(original.content, '<p>x</p>', 'the post itself is not changed');
+});
+
+test('native specialty GET controls use public used terms and isolate concurrent filtered SSR/count/cache', async () => {
+  tables = site();
+  tables.pages.push(page('/specialty', "{{ post_block id='lesson-list' items='lessons' category_filter='specialty' paginate='numbered' per_page='1' }}"));
+  tables.posts.push(post('foreign', 'foreign', 'FOREIGN', { project_id: 'another-site' }), post('draft', 'draft', 'DRAFT', { status: 'draft' }));
+  tables.post_categories = [
+    { id: 'fund', post_type_id: 'pt-lessons', slug: 'fundraising', name: 'Fundraising $$ <script>' },
+    { id: 'ops', post_type_id: 'pt-lessons', slug: 'operations', name: 'Operations' },
+    { id: 'secret', post_type_id: 'pt-lessons', slug: 'private-only', name: 'PRIVATE_ONLY' },
+    { id: 'unused', post_type_id: 'pt-lessons', slug: 'unused', name: 'UNUSED_TERM' },
+    { id: 'other', post_type_id: 'another-type', slug: 'wrong-type', name: 'WRONG_TYPE' },
+  ];
+  tables.post_category_assignments = [['p-open-1', 'fund'], ['p-open-2', 'ops'], ['p-gated-1', 'secret'], ['foreign', 'secret'], ['draft', 'secret'], ['p-open-1', 'other']]
+    .map(([post_id, category_id]) => ({ post_id, category_id }));
+  const [fund, ops] = await Promise.all([get('/specialty?specialty=fundraising'), get('/specialty?specialty=operations')]);
+  for (const response of [fund, ops]) {
+    assert.equal(response.status, 200);
+    assert.match(response.text, /<form method="get"/); assert.match(response.text, /name="specialty"/);
+    assert.match(response.text, /Fundraising \$\$ &lt;script&gt;/); assert.match(response.text, /value="operations"/);
+    assert.doesNotMatch(response.text, /PRIVATE_ONLY|UNUSED_TERM|WRONG_TYPE|FOREIGN_TITLE|DRAFT_TITLE/);
+    assert.match(response.text, /data-total-posts="1"/);
+  }
+  assert.match(fund.text, /OPEN_ONE_TITLE/); assert.doesNotMatch(fund.text, /OPEN_TWO_TITLE/);
+  assert.match(ops.text, /OPEN_TWO_TITLE/); assert.doesNotMatch(ops.text, /OPEN_ONE_TITLE/);
+  const warm = await get('/specialty?specialty=fundraising'); assert.equal(warm.text, fund.text);
+  const feed = await get('/api/posts/demo/lessons?specialty=fundraising&per_page=1');
+  assert.equal(feed.status, 200); assert.equal(feed.json.total, 1); assert.deepEqual(feed.json.posts.map(post => post.slug), ['welcome']);
 });

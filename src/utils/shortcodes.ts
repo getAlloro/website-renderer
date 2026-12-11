@@ -14,6 +14,8 @@ export interface PostBlockShortcode {
   id: string;
   items: string;
   empty: string;
+  category_filter?: 'specialty';
+  selected_category?: string;
   tags: string[];
   cats: string[];
   ids: string[];
@@ -67,6 +69,7 @@ export function parseShortcodes(html: string): PostBlockShortcode[] {
       id: attrs.id,
       items: attrs.items,
       empty: attrs.empty || '',
+      category_filter: attrs.category_filter === 'specialty' ? 'specialty' : undefined,
       tags: attrs.tags ? attrs.tags.split(',').map((s) => s.trim()).filter(Boolean) : [],
       cats: attrs.cats ? attrs.cats.split(',').map((s) => s.trim()).filter(Boolean) : [],
       ids: attrs.ids ? attrs.ids.split(',').map((s) => s.trim()).filter(Boolean) : [],

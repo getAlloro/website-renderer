@@ -442,16 +442,17 @@ export function renderPage(
  * @param fullTag - The full replacement tag (e.g., '<meta name="description" content="...">')
  */
 function replaceOrInjectMeta(html: string, attr: string, fullTag: string): string {
+  // Escaped owner text can still contain $ replacement patterns; splice it literally.
   // Build regex to find existing tag with this attribute
   const escapedAttr = attr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const existingRegex = new RegExp(`<meta\\s+[^>]*${escapedAttr}[^>]*/?>`, 'i');
 
   if (existingRegex.test(html)) {
-    return html.replace(existingRegex, fullTag);
+    return html.replace(existingRegex, () => fullTag);
   }
 
   // Inject before </head>
-  return html.replace(/<\/head>/i, `${fullTag}\n</head>`);
+  return html.replace(/<\/head>/i, () => `${fullTag}\n</head>`);
 }
 
 /**
@@ -462,10 +463,10 @@ function replaceOrInjectLink(html: string, relAttr: string, fullTag: string): st
   const existingRegex = new RegExp(`<link\\s+[^>]*${escapedAttr}[^>]*/?>`, 'i');
 
   if (existingRegex.test(html)) {
-    return html.replace(existingRegex, fullTag);
+    return html.replace(existingRegex, () => fullTag);
   }
 
-  return html.replace(/<\/head>/i, `${fullTag}\n</head>`);
+  return html.replace(/<\/head>/i, () => `${fullTag}\n</head>`);
 }
 
 /**
@@ -569,9 +570,9 @@ export function injectSeoMeta(
     const escapedTitle = escapeAttr(seoData.meta_title);
     const titleRegex = /<title>[^<]*<\/title>/i;
     if (titleRegex.test(result)) {
-      result = result.replace(titleRegex, `<title>${escapedTitle}</title>`);
+      result = result.replace(titleRegex, () => `<title>${escapedTitle}</title>`);
     } else {
-      result = result.replace(/<\/head>/i, `<title>${escapedTitle}</title>\n</head>`);
+      result = result.replace(/<\/head>/i, () => `<title>${escapedTitle}</title>\n</head>`);
     }
   }
 

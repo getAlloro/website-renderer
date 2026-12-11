@@ -150,12 +150,12 @@ async function getIntegrationScripts(projectId: string, html: string): Promise<s
   }
 }
 
-export async function assembleHtml(project: Project, page: Page, servingHost: string, isPublicPage = false): Promise<string> {
-  return assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost, isPublicPage);
+export async function assembleHtml(project: Project, page: Page, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams): Promise<string> {
+  return assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost, isPublicPage, categoryFilters);
 }
 
 /** Shared assembly after the caller has resolved a validated canonical or private candidate revision. */
-export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string, isPublicPage = false): Promise<string> {
+export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams): Promise<string> {
   const db = getDb();
 
   // Fetch template snippets (if project has template)
@@ -190,7 +190,7 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   html = await resolveShopBlocks(html, project.id, page.path);
 
   // Resolve {{ post_block }} shortcodes (runtime post rendering)
-  html = await resolvePostBlocks(html, project.template_id, project);
+  html = await resolvePostBlocks(html, project.template_id, project, { categoryFilters });
 
   // Resolve {{ review_block }} shortcodes (runtime review rendering)
   html = await resolveReviewBlocks(html, project.id, project.template_id || undefined);
@@ -333,6 +333,7 @@ export async function assembleSinglePostHtml(
   post: any,
   servingHost: string,
   privateRunId?: string,
+  categoryFilters?: URLSearchParams,
 ): Promise<string> {
   const generated = await resolveGenerationSinglePost(project, postType.id, privateRunId);
   // A generated run's own layout wins; otherwise the site's picked page layout, then the
@@ -340,7 +341,7 @@ export async function assembleSinglePostHtml(
   const sections = generated.sections
     ?? pickSingleSections(await getPickedLayoutSections(project, postType.slug), postType.single_template).sections
     ?? DEFAULT_SINGLE_TEMPLATE;
-  return assembleResolvedSinglePostHtml(generated.project, postType, post, servingHost, sections);
+  return assembleResolvedSinglePostHtml(generated.project, postType, post, servingHost, sections, categoryFilters);
 }
 
 type SinglePostData = NonNullable<Awaited<ReturnType<typeof getSinglePostData>>>;
@@ -348,7 +349,7 @@ type SinglePostData = NonNullable<Awaited<ReturnType<typeof getSinglePostData>>>
 /** Candidate callers supply an exact saved layout; only the canonical wrapper above may choose a legacy default. */
 export async function assembleResolvedSinglePostHtml(
   project: Project, postType: SinglePostData['postType'], post: SinglePostData['post'],
-  servingHost: string, sections: Section[],
+  servingHost: string, sections: Section[], categoryFilters?: URLSearchParams,
 ): Promise<string> {
   const db = getDb();
 
@@ -408,7 +409,7 @@ export async function assembleResolvedSinglePostHtml(
   html = await resolveShopBlocks(html, project.id);
 
   // Single post pages may also contain post block shortcodes
-  html = await resolvePostBlocks(html, project.template_id, project);
+  html = await resolvePostBlocks(html, project.template_id, project, { categoryFilters });
 
   // Resolve {{ review_block }} shortcodes
   html = await resolveReviewBlocks(html, project.id, project.template_id || undefined);
@@ -505,6 +506,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   const hostname = res.locals.hostname as string | undefined;
   const customDomain = res.locals.customDomain as string | undefined;
   const pagePath = req.path === '/' ? '/' : req.path;
+  const categoryFilters = new URLSearchParams(req.originalUrl.split('?').slice(1).join('?'));
   const isMembershipUtility = /^\/member-(?:billing|join\/[a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.test(pagePath);
   if (isMembershipUtility) markMemberOnly(res);
 
@@ -723,7 +725,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
           project,
           singlePost.postType,
           lessonHook ? withLessonHook(singlePost.post) : singlePost.post,
-          servingHost
+          servingHost, undefined, categoryFilters
         );
         const html = lessonHook ? withCoursesDefaultStyle(ensureLessonHook(rendered, singlePost.post.id)) : rendered;
         if (readiness) {
@@ -760,7 +762,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   }
 
   const readiness = await generationPublishedReadinessMarker(project, page);
-  const assembled = await assembleHtml(project, page, servingHost, true);
+  const assembled = await assembleHtml(project, page, servingHost, true, categoryFilters);
   // The member home and courses pages carry courses hooks: give them the default course style.
   const withCourses = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
   // The sign-in and application pages carry the members section: give them the default members style.

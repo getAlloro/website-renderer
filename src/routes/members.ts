@@ -66,6 +66,7 @@ import { boundedString, callApp, context, fail, siteHost, unavailable, type Enve
 import { memberDoorRouter } from './member-door';
 import { membershipDoorRouter } from './membership-door';
 import { workspaceDoorRouter } from './workspace-door';
+import { profileDoorRouter } from './profile-door';
 import {
   buildClearMemberCookie,
   buildMemberCookie,
@@ -180,6 +181,7 @@ export const membersRouter = Router();
 membersRouter.use(memberDoorRouter);
 membersRouter.use(membershipDoorRouter);
 membersRouter.use(workspaceDoorRouter);
+membersRouter.use(profileDoorRouter);
 
 membersRouter.use('/_members', noStore, communityPrivate, requireSameSiteJsonPost, parseJsonBody);
 

@@ -58,7 +58,7 @@ function hashFilters(shortcode: PostBlockShortcode): string {
     shortcode.order_by,
     String(shortcode.limit),
     String(shortcode.offset),
-  ].join('|');
+  ].join('|') + (shortcode.selected_category ? `|specialty:${shortcode.selected_category}` : '');
   return crypto.createHash('md5').update(key).digest('hex').slice(0, 12);
 }
 
@@ -103,6 +103,46 @@ async function fetchPostBlock(templateId: string, slug: string): Promise<PostBlo
   return row;
 }
 
+/** One native public source for items, counts and used terms; all filters precede pagination. */
+function filteredPosts(projectId: string, postTypeSlug: string, shortcode: PostBlockShortcode, gatedPostIds: readonly string[]) {
+  const db = getDb();
+  let query = db('posts').join('post_types', 'posts.post_type_id', 'post_types.id')
+    .where({ 'posts.project_id': projectId, 'posts.status': 'published', 'post_types.slug': postTypeSlug });
+  if (gatedPostIds.length) query = query.whereNotIn('posts.id', [...gatedPostIds]);
+  if (shortcode.ids.length) query = query.whereIn('posts.slug', shortcode.ids);
+  if (shortcode.exc_ids.length) query = query.whereNotIn('posts.slug', shortcode.exc_ids);
+  for (const slugs of [shortcode.cats, shortcode.selected_category ? [shortcode.selected_category] : []]) {
+    if (slugs.length) query = query.whereExists(function () {
+      this.select(db.raw('1')).from('post_category_assignments')
+        .join('post_categories', 'post_category_assignments.category_id', 'post_categories.id')
+        .whereRaw('post_category_assignments.post_id = posts.id')
+        .whereRaw('post_categories.post_type_id = posts.post_type_id').whereIn('post_categories.slug', slugs);
+    });
+  }
+  if (shortcode.tags.length) query = query.whereExists(function () {
+    this.select(db.raw('1')).from('post_tag_assignments')
+      .join('post_tags', 'post_tag_assignments.tag_id', 'post_tags.id')
+      .whereRaw('post_tag_assignments.post_id = posts.id').whereIn('post_tags.slug', shortcode.tags);
+  });
+  return query;
+}
+
+async function usedCategories(projectId: string, postTypeSlug: string, shortcode: PostBlockShortcode, gatedPostIds: readonly string[]): Promise<Array<{ slug: string; name: string }>> {
+  // Fresh and unpaginated: a private, withdrawn, foreign or unused term cannot leak from a cached inventory.
+  return filteredPosts(projectId, postTypeSlug, shortcode, gatedPostIds)
+    .join('post_category_assignments', 'post_category_assignments.post_id', 'posts.id')
+    .join('post_categories', 'post_categories.id', 'post_category_assignments.category_id')
+    .whereRaw('post_categories.post_type_id = posts.post_type_id')
+    .distinct('post_categories.slug', 'post_categories.name').orderBy('post_categories.name').orderBy('post_categories.slug');
+}
+
+function categoryControl(choices: Array<{ slug: string; name: string }>, selected: string): string {
+  const missing = selected && !choices.some(choice => choice.slug === selected)
+    ? `<option value="${escapeHtml(selected)}" selected>Unavailable specialty</option>` : '';
+  const options = choices.map(choice => `<option value="${escapeHtml(choice.slug)}"${choice.slug === selected ? ' selected' : ''}>${escapeHtml(choice.name)}</option>`).join('');
+  return `<form method="get" class="alloro-category-filter"><label>Filter by specialty <select name="specialty"><option value="">All specialties</option>${missing}${options}</select></label><button type="submit">Filter</button></form>`;
+}
+
 /**
  * Fetch posts matching a shortcode's filters, with Redis caching.
  *
@@ -127,65 +167,10 @@ async function fetchPosts(
   }
 
   const db = getDb();
-
-  // Build query: posts joined with post_type for slug matching
-  let query = db('posts')
-    .join('post_types', 'posts.post_type_id', 'post_types.id')
-    .where({
-      'posts.project_id': projectId,
-      'posts.status': 'published',
-      'post_types.slug': postTypeSlug,
-    })
-    .select(
-      'posts.id',
-      'posts.title',
-      'posts.slug',
-      'posts.content',
-      'posts.excerpt',
-      'posts.featured_image',
-      'posts.created_at',
-      'posts.updated_at',
-      'posts.published_at',
-      'posts.sort_order',
-      'posts.custom_fields'
-    );
-
-  // Members-only posts never appear in a public list
-  if (gatedPostIds.length > 0) {
-    query = query.whereNotIn('posts.id', [...gatedPostIds]);
-  }
-
-  // Filter by specific post slugs (inclusion)
-  if (shortcode.ids.length > 0) {
-    query = query.whereIn('posts.slug', shortcode.ids);
-  }
-
-  // Filter by excluded post slugs
-  if (shortcode.exc_ids.length > 0) {
-    query = query.whereNotIn('posts.slug', shortcode.exc_ids);
-  }
-
-  // Filter by category slugs
-  if (shortcode.cats.length > 0) {
-    query = query.whereExists(function () {
-      this.select(db.raw('1'))
-        .from('post_category_assignments')
-        .join('post_categories', 'post_category_assignments.category_id', 'post_categories.id')
-        .whereRaw('post_category_assignments.post_id = posts.id')
-        .whereIn('post_categories.slug', shortcode.cats);
-    });
-  }
-
-  // Filter by tag slugs
-  if (shortcode.tags.length > 0) {
-    query = query.whereExists(function () {
-      this.select(db.raw('1'))
-        .from('post_tag_assignments')
-        .join('post_tags', 'post_tag_assignments.tag_id', 'post_tags.id')
-        .whereRaw('post_tag_assignments.post_id = posts.id')
-        .whereIn('post_tags.slug', shortcode.tags);
-    });
-  }
+  let query = filteredPosts(projectId, postTypeSlug, shortcode, gatedPostIds).select(
+    'posts.id', 'posts.title', 'posts.slug', 'posts.content', 'posts.excerpt', 'posts.featured_image',
+    'posts.created_at', 'posts.updated_at', 'posts.published_at', 'posts.sort_order', 'posts.custom_fields'
+  );
 
   // Order
   const orderColumn = shortcode.order_by === 'title' ? 'posts.title'
@@ -269,48 +254,7 @@ async function fetchPostCount(
     // Cache miss
   }
 
-  const db = getDb();
-
-  let query = db('posts')
-    .join('post_types', 'posts.post_type_id', 'post_types.id')
-    .where({
-      'posts.project_id': projectId,
-      'posts.status': 'published',
-      'post_types.slug': postTypeSlug,
-    })
-    .count('* as total');
-
-  if (gatedPostIds.length > 0) {
-    query = query.whereNotIn('posts.id', [...gatedPostIds]);
-  }
-
-  if (shortcode.ids.length > 0) {
-    query = query.whereIn('posts.slug', shortcode.ids);
-  }
-
-  if (shortcode.exc_ids.length > 0) {
-    query = query.whereNotIn('posts.slug', shortcode.exc_ids);
-  }
-
-  if (shortcode.cats.length > 0) {
-    query = query.whereExists(function () {
-      this.select(db.raw('1'))
-        .from('post_category_assignments')
-        .join('post_categories', 'post_category_assignments.category_id', 'post_categories.id')
-        .whereRaw('post_category_assignments.post_id = posts.id')
-        .whereIn('post_categories.slug', shortcode.cats);
-    });
-  }
-
-  if (shortcode.tags.length > 0) {
-    query = query.whereExists(function () {
-      this.select(db.raw('1'))
-        .from('post_tag_assignments')
-        .join('post_tags', 'post_tag_assignments.tag_id', 'post_tags.id')
-        .whereRaw('post_tag_assignments.post_id = posts.id')
-        .whereIn('post_tags.slug', shortcode.tags);
-    });
-  }
+  const query = filteredPosts(projectId, postTypeSlug, shortcode, gatedPostIds).count('* as total');
 
   const result = await query.first();
   const total = result ? Number(result.total) : 0;
@@ -337,7 +281,8 @@ async function fetchPostCount(
 export async function resolvePostBlocks(
   html: string,
   templateId: string | null,
-  siteOrProjectId: PostGateSite | string
+  siteOrProjectId: PostGateSite | string,
+  options: { categoryFilters?: URLSearchParams } = {}
 ): Promise<string> {
   if (!templateId || !hasPostBlockShortcodes(html)) {
     return html;
@@ -369,7 +314,8 @@ export async function resolvePostBlocks(
   let result = html;
   let hasPagination = false;
 
-  for (const shortcode of shortcodes) {
+  for (const originalShortcode of shortcodes) {
+    const shortcode = { ...originalShortcode };
     const block = blockMap.get(shortcode.id);
 
     if (!block) {
@@ -378,6 +324,13 @@ export async function resolvePostBlocks(
       continue;
     }
     if (shortcode.id.startsWith('project:') && block.post_type_slug !== shortcode.items) throw new Error('PROJECT_BLOCK_TYPE_MISMATCH');
+
+    let filterHtml = '';
+    if (shortcode.category_filter === 'specialty') {
+      const choices = await usedCategories(projectId, block.post_type_slug, shortcode, gatedPostIds);
+      shortcode.selected_category = options.categoryFilters?.get('specialty')?.trim() || undefined;
+      filterHtml = categoryControl(choices, shortcode.selected_category || '');
+    }
 
     // For paginated mode, override limit/offset to fetch only the first page
     const isPaginated = shortcode.paginate !== 'none';
@@ -391,7 +344,7 @@ export async function resolvePostBlocks(
     if (posts.length === 0) {
       // Only opted-in sites show a provisional state; legacy shortcodes stay empty.
       const fallback = shortcode.empty === 'placeholder' ? emptyShortcodeState(shortcode.id) : '';
-      result = result.replace(shortcode.raw, () => fallback);
+      result = result.replace(shortcode.raw, () => filterHtml + (fallback || (filterHtml ? '<p role="status">No items match this specialty.</p>' : '')));
       continue;
     }
 
@@ -453,6 +406,7 @@ export async function resolvePostBlocks(
       // Build filter string for the client JS
       const filters = [
         shortcode.cats.length ? `cats=${shortcode.cats.join(',')}` : '',
+        shortcode.selected_category ? `specialty=${encodeURIComponent(shortcode.selected_category)}` : '',
         shortcode.tags.length ? `tags=${shortcode.tags.join(',')}` : '',
         shortcode.ids.length ? `ids=${shortcode.ids.join(',')}` : '',
         shortcode.exc_ids.length ? `exc_ids=${shortcode.exc_ids.join(',')}` : '',
@@ -500,9 +454,9 @@ export async function resolvePostBlocks(
         afterWithControls = controls;
       }
 
-      result = result.replace(shortcode.raw, () => before + gridContent + afterWithControls);
+      result = result.replace(shortcode.raw, () => filterHtml + before + gridContent + afterWithControls);
     } else {
-      result = result.replace(shortcode.raw, () => before + renderedPosts.join('\n') + after);
+      result = result.replace(shortcode.raw, () => filterHtml + before + renderedPosts.join('\n') + after);
     }
   }
 
