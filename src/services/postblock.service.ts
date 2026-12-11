@@ -140,7 +140,7 @@ function categoryControl(choices: Array<{ slug: string; name: string }>, selecte
   const missing = selected && !choices.some(choice => choice.slug === selected)
     ? `<option value="${escapeHtml(selected)}" selected>Unavailable specialty</option>` : '';
   const options = choices.map(choice => `<option value="${escapeHtml(choice.slug)}"${choice.slug === selected ? ' selected' : ''}>${escapeHtml(choice.name)}</option>`).join('');
-  return `<form method="get" class="alloro-category-filter"><label>Filter by specialty <select name="specialty"><option value="">All specialties</option>${missing}${options}</select></label><button type="submit">Filter</button></form>`;
+  return `<form method="get" class="alloro-category-filter" data-alloro-ignore><label>Filter by specialty <select name="specialty"><option value="">All specialties</option>${missing}${options}</select></label><button type="submit">Filter</button></form>`;
 }
 
 /**

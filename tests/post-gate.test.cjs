@@ -3,6 +3,7 @@ const http = require('node:http');
 const { once } = require('node:events');
 const { after, before, beforeEach, test } = require('node:test');
 const express = require('express');
+const { nativeFilterAndPublicInquiry } = require('./helpers/native-form-sender.cjs');
 
 // Members-only posts, renderer side (getAlloro/alloro plans/11192026-site-courses-library, T3).
 // One test per place a post can reach the public: the single post page and its shared
@@ -781,6 +782,12 @@ test('native specialty GET controls use public used terms and isolate concurrent
   }
   assert.match(fund.text, /OPEN_ONE_TITLE/); assert.doesNotMatch(fund.text, /OPEN_TWO_TITLE/);
   assert.match(ops.text, /OPEN_TWO_TITLE/); assert.doesNotMatch(ops.text, /OPEN_ONE_TITLE/);
+  const sender = nativeFilterAndPublicInquiry(fund.text);
+  assert.equal(sender.filterPrevented, false, 'the native specialty GET must keep its browser default action');
+  assert.equal(sender.filterRequests, 0, 'a directory filter must never become a contact submission');
+  assert.equal(sender.inquiryPrevented, true); assert.equal(sender.inquiryRequests.length, 1);
+  assert.match(sender.inquiryRequests[0].url, /\/api\/websites\/form-submission$/);
+  assert.deepEqual(JSON.parse(sender.inquiryRequests[0].options.body).contents, { Message: 'Synthetic public question' });
   const warm = await get('/specialty?specialty=fundraising'); assert.equal(warm.text, fund.text);
   const feed = await get('/api/posts/demo/lessons?specialty=fundraising&per_page=1');
   assert.equal(feed.status, 200); assert.equal(feed.json.total, 1); assert.deepEqual(feed.json.posts.map(post => post.slug), ['welcome']);
