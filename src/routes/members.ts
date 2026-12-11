@@ -64,6 +64,7 @@ import { memberForbiddenPage } from '../templates/member-forbidden';
 import { pageNotFoundPage } from '../templates/page-not-found';
 import { boundedString, callApp, context, fail, siteHost, unavailable, type Envelope, type UpstreamCall } from './member-forwarding';
 import { memberDoorRouter } from './member-door';
+import { membershipDoorRouter } from './membership-door';
 import {
   buildClearMemberCookie,
   buildMemberCookie,
@@ -176,6 +177,7 @@ export const membersRouter = Router();
 
 // The new family owns its cookie guard, private headers and 8/16 KiB parsers before legacy middleware.
 membersRouter.use(memberDoorRouter);
+membersRouter.use(membershipDoorRouter);
 
 membersRouter.use('/_members', noStore, communityPrivate, requireSameSiteJsonPost, parseJsonBody);
 

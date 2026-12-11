@@ -18,7 +18,8 @@ const ACCESS_TABLE = 'website_builder.site_page_access';
 const ACCESS_GROUPS_TABLE = 'website_builder.site_page_access_groups';
 const SESSIONS_TABLE = 'website_builder.site_member_sessions';
 const MEMBERS_TABLE = 'website_builder.site_members';
-const MEMBERSHIPS_TABLE = 'website_builder.site_member_group_memberships';
+// Additive app migration must precede this reader. Never fall back to manual-only access.
+const MEMBERSHIPS_TABLE = 'website_builder.site_member_effective_group_memberships';
 const POST_ACCESS_TABLE = 'website_builder.site_post_access';
 const POST_ACCESS_GROUPS_TABLE = 'website_builder.site_post_access_groups';
 const POSTS_TABLE = 'website_builder.posts';

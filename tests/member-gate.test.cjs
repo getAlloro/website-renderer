@@ -556,3 +556,20 @@ test('any other database error is thrown, never read as "public"', async () => {
   await assert.rejects(access.resolveMemberGate({ id: 'q', members_enabled: false }, '/base-camp', tokenReader(TOKEN)), /connection refused/);
   await assert.rejects(access.getMemberForSession('p', access.hashSessionToken(TOKEN)), /connection refused/);
 });
+
+test('session groups come from one scoped effective-view query, with no manual-only fallback', async () => {
+  const sqlReads = []; const db = require('knex')({ client: 'pg' });
+  db.client.runner = builder => ({ run: async () => { sqlReads.push(builder.toSQL()); return [{ member_id: 'member', group_id: 'paid-current' }]; } });
+  database.getDb = () => db;
+  try {
+    assert.deepEqual(await access.getMemberForSession('site', access.hashSessionToken(TOKEN)), { memberId: 'member', groupIds: ['paid-current'] });
+    assert.equal(sqlReads.length, 1);
+    assert.match(sqlReads[0].sql, /left join "website_builder"\."site_member_effective_group_memberships" as "g" on "g"\."member_id" = "m"\."id" and "g"\."project_id" = "m"\."project_id"/);
+    assert.match(sqlReads[0].sql, /"s"\."expires_at" > CURRENT_TIMESTAMP/);
+    assert.match(sqlReads[0].sql, /"s"\."revoked_at" is null/);
+    assert.deepEqual(sqlReads[0].bindings, [access.hashSessionToken(TOKEN), 'site', 'active']);
+    db.client.runner = builder => ({ run: async () => { sqlReads.push(builder.toSQL()); throw Object.assign(new Error('effective view missing'), { code: '42P01' }); } });
+    assert.equal(await access.getMemberForSession('site', access.hashSessionToken(TOKEN)), null);
+    assert.equal(sqlReads.length, 2, 'schema failure never performs a second manual-only membership query');
+  } finally { database.getDb = () => fakeDb; await db.destroy(); }
+});

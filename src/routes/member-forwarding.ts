@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { getApiBaseUrl } from '../lib/apiBaseUrl';
 import { hostWithoutPort, readMemberToken, resolveVisitorIp } from '../middleware/memberSession';
 import type { MemberDoorBody } from './member-door-inputs';
+import type { MembershipDoorBody, MembershipDoorPath } from './membership-door-inputs';
 
 const APP_PATH = '/api/site-members-public';
 const UPSTREAM_TIMEOUT_MS = 10_000;
@@ -58,15 +59,17 @@ export interface UpstreamCall {
     | '/community/posts/report'
     | '/forms/submit'
     | '/agreements' | '/agreements/open' | '/agreements/sign'
-    | MemberDoorPath;
+    | MemberDoorPath | MembershipDoorPath;
   host: string;
   visitorIp: string | null;
   visitorAgent?: string | null;
   /** Actual browser Origin, only after the fixed member intake route validates it. */
   origin?: string;
   token?: string | null;
+  /** Read only from the renderer's own enrollment cookie; never a browser-provided header. */
+  enrollmentToken?: string | null;
   // Legacy payloads retain their types; new door inputs are separately whitelisted and typed.
-  body?: Record<string, string | boolean | Record<string, unknown>> | MemberDoorBody;
+  body?: Record<string, string | boolean | Record<string, unknown>> | MemberDoorBody | MembershipDoorBody;
 }
 
 /**
@@ -86,6 +89,7 @@ export async function callApp(call: UpstreamCall): Promise<{ status: number; env
   if (call.visitorIp) headers[VISITOR_IP_HEADER] = call.visitorIp;
   if (call.visitorAgent) headers[VISITOR_AGENT_HEADER] = call.visitorAgent;
   if (call.token) headers[MEMBER_TOKEN_HEADER] = call.token;
+  if (call.enrollmentToken) headers['x-alloro-membership-enrollment-token'] = call.enrollmentToken;
   if (call.origin) headers.origin = call.origin;
 
   const controller = new AbortController();
