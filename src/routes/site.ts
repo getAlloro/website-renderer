@@ -27,6 +27,7 @@ import { GENERATION_READY_HEADER } from '../utils/generation-readiness';
 import { resolveMenus } from '../services/menu.service';
 import { resolveReviewBlocks } from '../services/review.service';
 import { resolveFormBlocks } from '../services/form.service';
+import { resolveBookingBlockAudience } from '../services/booking-block.service';
 import { resolveShopBlocks } from '../services/shopblock.service';
 import { resolveRedirect as resolveRedirectForProject } from '../services/redirect.service';
 import { resolveMemberGate, resolvePostGate, forceNoindex } from '../services/member-access.service';
@@ -199,6 +200,7 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
 
   // Resolve {{ form_block id='uuid' }} shortcodes (published form markup)
   html = await resolveFormBlocks(html, project.id);
+  html = await resolveBookingBlockAudience(html, project);
 
   // Inject page-level SEO meta tags (replaces or adds to wrapper).
   // The serving context makes canonical/og:url self-derived and always
@@ -241,6 +243,7 @@ async function assembleArtifactHtml(project: Project, page: Page, servingHost: s
   // Serve the React app's index.html as-is — no wrapper, header, or footer.
   // Only inject SEO meta tags and code snippets into the existing HTML structure.
   let html = await fetchArtifactIndexHtml(page.artifact_s3_prefix);
+  html = await resolveBookingBlockAudience(html, project);
 
   // Inject SEO meta tags (canonical/og:url self-derived from serving context)
   const seoData = page.seo_data as SeoData | null;
@@ -415,6 +418,7 @@ export async function assembleResolvedSinglePostHtml(
 
   // Resolve {{ form_block id='uuid' }} shortcodes (published form markup)
   html = await resolveFormBlocks(html, project.id);
+  html = await resolveBookingBlockAudience(html, project);
 
   // Inject post-level SEO meta tags (canonical/og:url self-derived)
   const postSeoData = post.seo_data as SeoData | null;
@@ -501,6 +505,8 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   const hostname = res.locals.hostname as string | undefined;
   const customDomain = res.locals.customDomain as string | undefined;
   const pagePath = req.path === '/' ? '/' : req.path;
+  const isMembershipUtility = /^\/member-(?:billing|join\/[a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.test(pagePath);
+  if (isMembershipUtility) markMemberOnly(res);
 
   // ?nocache=1 — flush all per-site Redis cache keys for this request.
   // SCAN + per-key DEL: the production Redis is a cluster with the KEYS
@@ -591,10 +597,10 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // before any redirect, missing-page response, content read or artifact fetch can escape.
   const pageGate = await enforceMemberGate(req, res, project, pagePath, businessName);
   if (pageGate === 'handled') return;
-  const memberOnly = pageGate === 'allow';
+  const isPrivatePage = pageGate === 'allow' || isMembershipUtility;
 
   if (servingRedirectDomain) {
-    if (!memberOnly) res.set('Cache-Control', `public, max-age=${DOMAIN_SWITCH_REDIRECT_MAX_AGE_SECONDS}`);
+    if (!isPrivatePage) res.set('Cache-Control', `public, max-age=${DOMAIN_SWITCH_REDIRECT_MAX_AGE_SECONDS}`);
     res.redirect(301, `https://${servingHost}${req.originalUrl}`);
     return;
   }
@@ -666,7 +672,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // Artifact page: serve the React app with header/footer/SEO injection
   if (page && page.page_type === 'artifact') {
     const html = await assembleArtifactHtml(project, page, servingHost);
-    res.type('html').send(memberOnly ? forceNoindex(html) : html);
+    res.type('html').send(isPrivatePage ? forceNoindex(html) : html);
     return;
   }
 
@@ -680,7 +686,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
       );
       if (asset) {
         res.type(asset.contentType);
-        if (!memberOnly) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+        if (!isPrivatePage) res.set('Cache-Control', 'public, max-age=31536000, immutable');
         res.send(asset.buffer);
         return;
       }
@@ -708,7 +714,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
         return;
       }
       if (singlePost) {
-        const gate = memberOnly || postGate.outcome === 'allow' ? 'allow' : 'open';
+        const gate = isPrivatePage || postGate.outcome === 'allow' ? 'allow' : 'open';
         const readiness = await generationPostReadinessMarker(project, singlePost.postType.id, singlePost.post.id, pagePath);
         // The lesson hook (Mark as complete, attached files): only on a members-only post the post
         // gate let this member open, on a site with courses on. That response is private and no-store.
@@ -767,6 +773,6 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
     if (readiness !== await generationPublishedReadinessMarker(project, page)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
   }
-  if (memberOnly) markMemberOnly(res);
-  res.type('html').send(memberOnly ? forceNoindex(html) : html);
+  if (isPrivatePage) markMemberOnly(res);
+  res.type('html').send(isPrivatePage ? forceNoindex(html) : html);
 }

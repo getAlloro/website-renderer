@@ -16,9 +16,9 @@ const TOKEN = 'Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWprbG0';
 const HOST = 'www.synthetic.test';
 const PATH = '/events/private-sentinel';
 const SENTINELS = ['PRIVATE_EVENT_TITLE', '2040-03-04', 'PRIVATE_EVENT_JSON_LD'];
-let project, rules, groups, sessions, failure, cache, reads, artifactReads, server, pageType, assetMissing;
+let project, rules, groups, sessions, failure, cache, reads, artifactReads, server, pageType, assetMissing, currentPagePath;
 const columnName = (column) => column.split('.').pop();
-const rawPages = () => ['/', PATH].map(path => ({
+const rawPages = () => ['/', currentPagePath || PATH].map(path => ({
   id: path, project_id: project.id, path, status: 'published', page_type: pageType,
   artifact_s3_prefix: 'synthetic-bundle', seo_data: null, sections: [{ name: 'main', content: SENTINELS.join(' ') }],
 }));
@@ -100,7 +100,7 @@ beforeEach(() => {
     template_id: null, header: '', footer: '', wrapper: '<html><head></head><body>{{slot}}</body></html>' };
   rules = [{ id: 'rule-a', project_id: project.id, path: PATH, require_groups: true }];
   groups = [{ page_access_id: 'rule-a', project_id: project.id, group_id: 'group-a' }];
-  pageType = 'artifact'; assetMissing = false;
+  pageType = 'artifact'; assetMissing = false; currentPagePath = PATH;
   sessions = []; failure = null; cache = new Map(); reads = []; artifactReads = [];
   access.resetMemberAccessMemo();
 });
@@ -228,3 +228,22 @@ test('page rule and its groups use one real scoped LEFT JOIN statement', async (
     assert.equal(sqlReads.length, 2, 'one complete ACL statement per read, never a second groups query');
   } finally { database.getDb = () => query; await db.destroy(); }
 });
+
+for (const path of ['/member-billing', '/member-join/synthetic-plan']) {
+  test(`neutral membership utility ${path} stays private with Members off, while explicit owner ACLs still win`, async () => {
+    currentPagePath = path; rules = []; project.members_enabled = false;
+    const open = await request(path, null); privateResponse(open, 200);
+    assert.match(open.body, /<meta name="robots" content="noindex, nofollow">/);
+    assert.deepEqual(artifactReads, ['html']);
+    artifactReads = []; rules = [{ id: 'owner-rule', project_id: project.id, path, require_groups: true }];
+    groups = [{ page_access_id: 'owner-rule', project_id: project.id, group_id: 'group-a' }];
+    const denied = await request(path, null); privateResponse(denied, 404); noEvent(denied);
+    if (path.startsWith('/member-join/')) {
+      rules[0].path = '/member-join';
+      const parentDenied = await request(path, null); privateResponse(parentDenied, 404); noEvent(parentDenied);
+    }
+    project.members_enabled = true;
+    const signedOut = await request(path, null); privateResponse(signedOut, 302); noEvent(signedOut);
+    member('other'); const wrong = await request(path); privateResponse(wrong, 403); noEvent(wrong);
+  });
+}

@@ -1,8 +1,8 @@
-/** Eight fixed private routes; none accepts a target URL or caller-supplied identity. */
+/** Nine fixed private routes; none accepts a target URL or caller-supplied identity. */
 import express, { Router, type Request, type Response, type NextFunction, type RequestHandler } from 'express';
 import { isSameSiteJsonPost } from '../middleware/memberSession';
 import { fail, forwardMemberCall, requireMemberCookie, type MemberDoorPath } from './member-forwarding';
-import { parseBookingRequest, parseBookingSlots, parseEventSignup, parseEventSlug, parseEventWaitlist, type MemberDoorBody } from './member-door-inputs';
+import { parseBookingIntake, parseBookingRequest, parseBookingSlots, parseEventSignup, parseEventSlug, parseEventWaitlist, type MemberDoorBody } from './member-door-inputs';
 
 const FEATURE_PREFIX = /^\/_members\/(?:events|bookings)(?:\/|$)/i;
 // Match the app's early member protection: three event writes 16 KiB, reads/bookings 8 KiB.
@@ -34,9 +34,13 @@ function requireSameSiteJson(req: Request, res: Response, next: NextFunction): v
 
 type Input = (req: Request) => MemberDoorBody | null;
 function addRoute(method: 'get' | 'post', browserPath: string, appPath: MemberDoorPath, readInput: Input, parser: RequestHandler = smallBody): void {
-  // Express implicitly maps HEAD onto GET; these are exactly eight method/path pairs.
+  // Express implicitly maps HEAD onto GET; these are exactly nine method/path pairs.
   const exactMethod: RequestHandler = (req, _res, next) => { if (req.method !== method.toUpperCase()) next('route'); else next(); };
   memberDoorRouter[method](browserPath, exactMethod, requireMemberCookie, requireSameSiteJson, parser, (req: Request, res: Response, next: NextFunction) => {
+    // Private intake must retain an actual served origin, including a local renderer port.
+    if (appPath === '/bookings/intake-link' && typeof req.headers.origin !== 'string') {
+      fail(res, 403, 'FORBIDDEN', 'This request is not allowed.'); return;
+    }
     const body = readInput(req);
     if (!body) { fail(res, 400, 'INVALID_REQUEST', 'This request is not valid.'); return; }
     forwardMemberCall(req, res, appPath, body).catch(next);
@@ -53,6 +57,7 @@ addRoute('post', '/_members/events/:slug/waitlist', '/events/waitlist', req => p
 addRoute('get', '/_members/bookings/config', '/bookings/config', () => ({}));
 addRoute('get', '/_members/bookings/slots', '/bookings/slots', req => parseBookingSlots(req.query));
 addRoute('post', '/_members/bookings/requests', '/bookings/requests', req => parseBookingRequest(req.body));
+addRoute('post', '/_members/bookings/intake-link', '/bookings/intake-link', req => parseBookingIntake(req.body));
 
 // Do not let unknown feature requests reach legacy parsers or the site's page renderer.
 memberDoorRouter.use((req: Request, res: Response, next: NextFunction) => {
