@@ -13,9 +13,13 @@ import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
 import { parseMenuShortcodes, hasMenuShortcodes, escapeHtml } from '../utils/shortcodes';
 import { expandAutofillItems } from './menu-autofill.service';
-import { toPostGateSite, type PostGateSite } from './member-access.service';
+import { listGatedPaths, matchGatedPath, normalizeGatePath, toPostGateSite, type PostGateSite } from './member-access.service';
+import { primaryPublicHost } from './sitemap.service';
+import type { Project } from '../types';
 
 const MENU_TTL = 300; // 5 minutes
+const NATIVE_EVENT_DETAIL_PATH = /^\/events\/(?!thank-you(?:\/|$))[^/]+(?:\/.*)?$/;
+type MenuSite = PostGateSite | Project;
 
 interface MenuItemRow {
   id: string;
@@ -48,6 +52,44 @@ interface MenuTemplateRow {
   name: string;
   slug: string;
   sections: string | { name: string; content: string }[];
+}
+
+/** Inspect only native detail targets. External links and unrelated private hub menus keep their existing behavior. */
+function nativeEventMenuPath(url: string, site: MenuSite): string | null {
+  try {
+    const destination = new URL(url, 'https://menu.invalid/');
+    if (!['http:', 'https:'].includes(destination.protocol)) return null;
+    if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(url.trim())) {
+      if (!('generated_hostname' in site)) return null;
+      const hosts = [site.custom_domain, site.custom_domain_alt, primaryPublicHost({ ...site, custom_domain: null })]
+        .filter((host): host is string => Boolean(host)).flatMap(host => {
+          try { return [new URL(`https://${host}`).hostname]; } catch { return []; }
+        });
+      if (!hosts.includes(destination.hostname)) return null;
+    }
+    const path = normalizeGatePath(destination.pathname);
+    return NATIVE_EVENT_DETAIL_PATH.test(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Filter after cache/autofill; never persist a filtered menu or promote children of a hidden native event. */
+async function excludePrivateEventItems(items: MenuItemRow[], site: MenuSite, readPaths: () => Promise<string[] | null>): Promise<MenuItemRow[]> {
+  const targets = items.map(item => ({ item, path: nativeEventMenuPath(item.url, site) }));
+  if (!targets.some(target => target.path !== null)) return items;
+  const gatedPaths = await readPaths();
+  const hidden = new Set(targets.filter(({ path }) => path !== null && (gatedPaths === null || matchGatedPath(gatedPaths, path) !== null)).map(({ item }) => item.id));
+  // A visited set handles even cyclic legacy parent links without changing the public tree builder.
+  const children = new Map<string, string[]>();
+  for (const item of items) {
+    if (!item.parent_id) continue;
+    const siblings = children.get(item.parent_id) || [];
+    siblings.push(item.id);
+    children.set(item.parent_id, siblings);
+  }
+  for (const id of hidden) for (const child of children.get(id) || []) hidden.add(child);
+  return items.filter(item => !hidden.has(item.id));
 }
 
 /**
@@ -230,7 +272,7 @@ async function fetchMenuTemplate(templateId: string, slug: string): Promise<Menu
  */
 export async function resolveMenus(
   html: string,
-  siteOrProjectId: PostGateSite | string,
+  siteOrProjectId: MenuSite | string,
   templateId?: string
 ): Promise<string> {
   if (!hasMenuShortcodes(html)) {
@@ -238,7 +280,7 @@ export async function resolveMenus(
   }
 
   // The project (it carries the members switch, for auto-filled post lists) or just its id.
-  const site = toPostGateSite(siteOrProjectId);
+  const site = typeof siteOrProjectId === 'string' ? toPostGateSite(siteOrProjectId) : siteOrProjectId;
   const projectId = site.id;
 
   const shortcodes = parseMenuShortcodes(html);
@@ -247,6 +289,11 @@ export async function resolveMenus(
   }
 
   let result = html;
+  let gatedPaths: Promise<string[] | null> | undefined;
+  const readPaths = (): Promise<string[] | null> => gatedPaths ??= listGatedPaths(site).catch(() => {
+    console.warn('[menus] page access unavailable; hiding native event detail links', { projectId });
+    return null;
+  });
 
   for (const shortcode of shortcodes) {
     const cachedItems = await fetchMenuItems(projectId, shortcode.id);
@@ -255,7 +302,8 @@ export async function resolveMenus(
     // placeholder, not the posts it resolves to. A doctor published a minute ago
     // therefore appears on the next render rather than waiting out a five-minute
     // menu window — which is the whole point of the feature.
-    const items = await expandAutofillItems(site, cachedItems);
+    const expanded = await expandAutofillItems(site, cachedItems);
+    const items = await excludePrivateEventItems(expanded, site, readPaths);
 
     if (items.length === 0) {
       // No items or menu not found — render as nav with empty state
