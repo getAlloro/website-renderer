@@ -500,3 +500,21 @@ test('sitemap leaves members-only pages out; robots.txt is untouched', async () 
 
   assert.match((await request('GET', '/robots.txt')).text, /Sitemap: https:\/\/www\.members\.test\/sitemap\.xml/);
 });
+
+test('member tools scope requests to the site cookie and known inputs', async () => {
+  for (const [path, fields] of [
+    ['dashboard', {}], ['search', { q: 'report', page: 2, kind: 'file' }],
+    ['updates', {}], ['updates/read', { kind: 'topic', key: 'key', version: 'version' }],
+    ['lessons/open', { postId: 'post', slug: 'course' }],
+  ]) {
+    const result = await request('POST', '/_members/' + path, {
+      headers: { ...JSON_POST, cookie: 'alloro_member=' + TOKEN },
+      body: { ...fields, memberId: 'other', projectId: 'other', token: 'other' },
+    });
+    assert.match(result.headers['cache-control'], /no-store/);
+    const call = upstreamCalls.at(-1);
+    assert.equal(call.url, '/api/site-members-public/' + path);
+    assert.equal(call.headers['x-alloro-member-token'], TOKEN);
+    assert.deepEqual(call.body, fields);
+  }
+});
