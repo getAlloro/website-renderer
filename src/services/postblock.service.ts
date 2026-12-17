@@ -11,6 +11,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { siteCacheKey, templateCacheKey } from '../lib/cacheVersion';
 import { parseShortcodes, hasPostBlockShortcodes, renderPostBlockHtml, escapeHtml, type PostBlockShortcode } from '../utils/shortcodes';
 import { getPaginationScript } from '../utils/pagination-client';
 import type { Section } from '../types';
@@ -68,10 +69,10 @@ function hashFilters(shortcode: PostBlockShortcode): string {
  */
 async function fetchPostBlock(templateId: string, slug: string): Promise<PostBlockRow | null> {
   const redis = getRedis();
-  const cacheKey = `pb:${templateId}:${slug}`;
+  const cacheKey = templateCacheKey(`pb:${templateId}:${slug}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return JSON.parse(cached);
   } catch {
     // Cache miss or Redis down — fall through to DB
@@ -96,7 +97,7 @@ async function fetchPostBlock(templateId: string, slug: string): Promise<PostBlo
   }
 
   try {
-    await redis.set(cacheKey, JSON.stringify(row), 'EX', POST_BLOCK_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(row), 'EX', POST_BLOCK_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
@@ -158,10 +159,10 @@ async function fetchPosts(
 ): Promise<PostRow[]> {
   const redis = getRedis();
   const filterHash = hashFilters(shortcode);
-  const cacheKey = `posts:${projectId}:${postTypeSlug}:${filterHash}${postGateCacheTag(gatedPostIds)}`;
+  const cacheKey = siteCacheKey(`posts:${projectId}:${postTypeSlug}:${filterHash}${postGateCacheTag(gatedPostIds)}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return JSON.parse(cached);
   } catch {
     // Cache miss
@@ -226,7 +227,7 @@ async function fetchPosts(
   }
 
   try {
-    await redis.set(cacheKey, JSON.stringify(posts), 'EX', POSTS_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(posts), 'EX', POSTS_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
@@ -246,10 +247,10 @@ async function fetchPostCount(
 ): Promise<number> {
   const redis = getRedis();
   const filterHash = hashFilters(shortcode);
-  const cacheKey = `posts-count:${projectId}:${postTypeSlug}:${filterHash}${postGateCacheTag(gatedPostIds)}`;
+  const cacheKey = siteCacheKey(`posts-count:${projectId}:${postTypeSlug}:${filterHash}${postGateCacheTag(gatedPostIds)}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return parseInt(cached, 10);
   } catch {
     // Cache miss
@@ -261,7 +262,7 @@ async function fetchPostCount(
   const total = result ? Number(result.total) : 0;
 
   try {
-    await redis.set(cacheKey, String(total), 'EX', POSTS_TTL);
+    if (cacheKey) await redis.set(cacheKey, String(total), 'EX', POSTS_TTL);
   } catch {
     // Cache write failure is non-fatal
   }

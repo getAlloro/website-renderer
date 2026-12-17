@@ -11,6 +11,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { siteCacheKey, templateCacheKey } from '../lib/cacheVersion';
 import { parseMenuShortcodes, hasMenuShortcodes, escapeHtml } from '../utils/shortcodes';
 import { expandAutofillItems } from './menu-autofill.service';
 import { listGatedPaths, matchGatedPath, normalizeGatePath, toPostGateSite, type PostGateSite } from './member-access.service';
@@ -187,10 +188,10 @@ function renderMenuWithTemplate(nodes: MenuItemNode[], templateHtml: string): st
  */
 async function fetchMenuItems(projectId: string, menuSlug: string): Promise<MenuItemRow[]> {
   const redis = getRedis();
-  const cacheKey = `menu:${projectId}:${menuSlug}`;
+  const cacheKey = siteCacheKey(`menu:${projectId}:${menuSlug}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return JSON.parse(cached);
   } catch {
     // Cache miss or Redis down — fall through to DB
@@ -226,7 +227,7 @@ async function fetchMenuItems(projectId: string, menuSlug: string): Promise<Menu
     );
 
   try {
-    await redis.set(cacheKey, JSON.stringify(items), 'EX', MENU_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(items), 'EX', MENU_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
@@ -239,10 +240,10 @@ async function fetchMenuItems(projectId: string, menuSlug: string): Promise<Menu
  */
 async function fetchMenuTemplate(templateId: string, slug: string): Promise<MenuTemplateRow | null> {
   const redis = getRedis();
-  const cacheKey = `mt:${templateId}:${slug}`;
+  const cacheKey = templateCacheKey(`mt:${templateId}:${slug}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return JSON.parse(cached);
   } catch {
     // Cache miss or Redis down — fall through to DB
@@ -257,7 +258,7 @@ async function fetchMenuTemplate(templateId: string, slug: string): Promise<Menu
   if (!mt) return null;
 
   try {
-    await redis.set(cacheKey, JSON.stringify(mt), 'EX', MENU_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(mt), 'EX', MENU_TTL);
   } catch {
     // Cache write failure is non-fatal
   }

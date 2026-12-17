@@ -7,6 +7,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { siteCacheKey } from '../lib/cacheVersion';
 
 const BUSINESS_DATA_TTL = 600; // 10 minutes
 
@@ -50,11 +51,11 @@ export async function fetchBusinessData(
   if (!organizationId) return null;
   if (!locationContext) return null;
 
-  const cacheKey = `seo-bd:${organizationId}:${locationContext}`;
+  const cacheKey = siteCacheKey(`seo-bd:${organizationId}:${locationContext}`);
   const redis = getRedis();
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return JSON.parse(cached);
   } catch {
     // Cache miss
@@ -107,7 +108,7 @@ export async function fetchBusinessData(
   };
 
   try {
-    await redis.set(cacheKey, JSON.stringify(result), 'EX', BUSINESS_DATA_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(result), 'EX', BUSINESS_DATA_TTL);
   } catch {
     // Cache write failure is non-fatal
   }

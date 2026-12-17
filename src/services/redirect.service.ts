@@ -7,6 +7,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { redirectCacheKey } from '../lib/cacheVersion';
 
 const TABLE = 'website_builder.redirects';
 const CACHE_TTL = 300; // 5 minutes
@@ -39,10 +40,10 @@ export async function resolveRedirect(
 
   // Try Redis cache first
   const redis = getRedis();
-  const cacheKey = `redir:${projectId}`;
+  const cacheKey = redirectCacheKey(projectId);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) {
       const redirects: Redirect[] = JSON.parse(cached);
       return matchRedirect(redirects, normalizedPath);
@@ -59,7 +60,7 @@ export async function resolveRedirect(
 
   // Cache for next lookup
   try {
-    await redis.set(cacheKey, JSON.stringify(redirects), 'EX', CACHE_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(redirects), 'EX', CACHE_TTL);
   } catch {
     // Non-fatal
   }

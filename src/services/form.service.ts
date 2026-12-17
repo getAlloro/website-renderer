@@ -19,6 +19,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { siteCacheKey } from '../lib/cacheVersion';
 import { FORM_MEMBERS_ONLY_ATTRIBUTE } from '../lib/formMembersOnly';
 import {
   FORM_BLOCK_SHORTCODE_REGEX,
@@ -53,8 +54,9 @@ export function markMembersOnlyForm(markup: string, sendAccess: string | null | 
   return markup.replace(/<form\b/i, `<form ${FORM_MEMBERS_ONLY_ATTRIBUTE}="true"`);
 }
 
-function cacheKey(projectId: string, formId: string): string {
-  return `form:${projectId}:${formId}`;
+/** Null when this request must not use the cache (lib/cacheVersion). */
+function cacheKey(projectId: string, formId: string): string | null {
+  return siteCacheKey(`form:${projectId}:${formId}`);
 }
 
 /**
@@ -69,8 +71,10 @@ async function readCached(projectId: string, ids: string[]): Promise<Map<string,
 
   await Promise.all(
     ids.map(async (id) => {
+      const key = cacheKey(projectId, id);
+      if (!key) return;
       try {
-        const cached = await redis.get(cacheKey(projectId, id));
+        const cached = await redis.get(key);
         if (cached !== null) found.set(id, cached);
       } catch {
         // Cache miss or Redis down — fall through to DB
@@ -86,8 +90,10 @@ async function writeCached(projectId: string, entries: Map<string, string>): Pro
 
   await Promise.all(
     [...entries].map(async ([id, html]) => {
+      const key = cacheKey(projectId, id);
+      if (!key) return;
       try {
-        await redis.set(cacheKey(projectId, id), html, 'EX', FORM_BLOCK_TTL);
+        await redis.set(key, html, 'EX', FORM_BLOCK_TTL);
       } catch {
         // Cache write failure is non-fatal
       }

@@ -82,7 +82,15 @@ const {
   parseFormBlockShortcodes,
   hasFormBlockShortcodes,
 } = require('../dist/utils/shortcodes');
-const { resolveFormBlocks, FORM_BLOCK_TTL } = require('../dist/services/form.service');
+const formService = require('../dist/services/form.service');
+const { prepareSiteCache, runInCacheScope } = require('../dist/lib/cacheVersion');
+const { FORM_BLOCK_TTL } = formService;
+// A page render runs in a request cache scope with the site's version read (cgen missing = 0),
+// so form keys carry `:cv0` (plans/12182026-no-ticket-render-hang-nocache-plan.md).
+const resolveFormBlocks = (html, projectId) => runInCacheScope(async () => {
+  await prepareSiteCache(projectId, null, false);
+  return formService.resolveFormBlocks(html, projectId);
+});
 const { renderPage } = require('../dist/utils/renderer');
 
 function count(haystack, needle) {
@@ -153,22 +161,22 @@ test('known ids are fetched in one scoped query and replaced verbatim, every occ
   assert.deepEqual(q.whereIn, ['f.id', [FORM_A, FORM_B]]);
   assert.deepEqual(q.select, ['f.id', 'v.rendered_html', 'f.send_access']);
 
-  assert.equal(cache[`form:${PROJECT}:${FORM_A}`], MARKUP_A);
-  assert.equal(cache[`form:${PROJECT}:${FORM_B}`], MARKUP_B);
+  assert.equal(cache[`form:${PROJECT}:${FORM_A}:cv0`], MARKUP_A);
+  assert.equal(cache[`form:${PROJECT}:${FORM_B}:cv0`], MARKUP_B);
   assert.equal(FORM_BLOCK_TTL, 60);
-  assert.equal(cache[`form:${PROJECT}:${FORM_A}:ttl`], 'EX:60');
+  assert.equal(cache[`form:${PROJECT}:${FORM_A}:cv0:ttl`], 'EX:60');
   assert.deepEqual(warnings, []);
 });
 
 test('a cached form is served without a query', async () => {
-  cache[`form:${PROJECT}:${FORM_A}`] = MARKUP_A;
+  cache[`form:${PROJECT}:${FORM_A}:cv0`] = MARKUP_A;
   const out = await resolveFormBlocks(`<p>{{ form_block id='${FORM_A}' }}</p>`, PROJECT);
   assert.equal(out, `<p>${MARKUP_A}</p>`);
   assert.equal(queries.length, 0);
 });
 
 test('a cache hit and a cache miss on the same page query only the miss', async () => {
-  cache[`form:${PROJECT}:${FORM_A}`] = MARKUP_A;
+  cache[`form:${PROJECT}:${FORM_A}:cv0`] = MARKUP_A;
   rows = [{ id: FORM_B, rendered_html: MARKUP_B }];
   const out = await resolveFormBlocks(`{{ form_block id='${FORM_A}' }}{{ form_block id='${FORM_B}' }}`, PROJECT);
   assert.equal(out, MARKUP_A + MARKUP_B);
@@ -184,7 +192,7 @@ test('an unknown id renders nothing, warns once, and is cached as a miss', async
   assert.equal(out, `<main><hr>${MARKUP_A}<hr></main>`);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], new RegExp(`Unknown form ${UNKNOWN} on project ${PROJECT}`));
-  assert.equal(cache[`form:${PROJECT}:${UNKNOWN}`], '');
+  assert.equal(cache[`form:${PROJECT}:${UNKNOWN}:cv0`], '');
 
   // Second request inside the TTL: the miss is served from the cache, no query, no new warning.
   queries = [];
@@ -285,8 +293,8 @@ test('resolved markup of a members-only form is marked, and the marked markup is
   ];
   const out = await resolveFormBlocks(`{{ form_block id='${FORM_A}' }}{{ form_block id='${FORM_B}' }}`, PROJECT);
   assert.equal(count(out, 'data-alloro-members-only="true"'), 1);
-  assert.match(cache[`form:${PROJECT}:${FORM_A}`], /data-alloro-members-only="true"/);
-  assert.equal(cache[`form:${PROJECT}:${FORM_B}`], MARKUP_B);
+  assert.match(cache[`form:${PROJECT}:${FORM_A}:cv0`], /data-alloro-members-only="true"/);
+  assert.equal(cache[`form:${PROJECT}:${FORM_B}:cv0`], MARKUP_B);
 });
 
 test('the form script sends a marked form to the site itself and shows a sign-in message when refused', () => {
