@@ -36,6 +36,7 @@ import { ensureLessonHook, isCoursesEnabled, withLessonHook } from '../services/
 import { withCommunityDefaultStyle } from '../utils/community-default-style';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
+import { withMemberScript } from '../utils/member-script';
 import { withModuleLook } from '../utils/module-look';
 import { withFeaturePageStyle } from '../utils/feature-page-style';
 import { markManagedReviewSection, withReviewDefaultStyle } from '../utils/review-default-style';
@@ -672,10 +673,12 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
 
   // Get the page content
   const page = await getPageToRender(project.id, pagePath);
+  // Apply only to delivered HTML. The assembly helpers also serve editor previews.
+  const addMemberScript = (html: string) => withMemberScript(html, project.members_enabled, getApiBaseUrl());
 
   // Artifact page: serve the React app with header/footer/SEO injection
   if (page && page.page_type === 'artifact') {
-    const html = await assembleArtifactHtml(project, page, servingHost);
+    const html = addMemberScript(await assembleArtifactHtml(project, page, servingHost));
     res.type('html').send(isPrivatePage ? forceNoindex(html) : html);
     return;
   }
@@ -729,7 +732,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
           lessonHook ? withLessonHook(singlePost.post) : singlePost.post,
           servingHost, undefined, categoryFilters
         );
-        const html = lessonHook ? withCoursesDefaultStyle(ensureLessonHook(rendered, singlePost.post.id)) : rendered;
+        const html = addMemberScript(lessonHook ? withCoursesDefaultStyle(ensureLessonHook(rendered, singlePost.post.id)) : rendered);
         if (readiness) {
           if (readiness !== await generationPostReadinessMarker(project, singlePost.postType.id, singlePost.post.id, pagePath)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
           res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
@@ -772,7 +775,7 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
   // default community style. The page's own hook decides, so no switch column is read here.
   const withMembers = project.members_enabled === true ? withCommunityDefaultStyle(withMembersDefaultStyle(withCourses)) : withCourses;
   // On a Keystone site, the sections a feature switch publishes take the site's look (utils/module-look.ts).
-  const html = withFeaturePageStyle(withModuleLook(withMembers), getApiBaseUrl());
+  const html = addMemberScript(withFeaturePageStyle(withModuleLook(withMembers), getApiBaseUrl()));
   if (readiness) {
     if (readiness !== await generationPublishedReadinessMarker(project, page)) throw new Error('GENERATION_READINESS_CHANGED_DURING_RENDER');
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
