@@ -1,0 +1,36 @@
+{
+  "plan": "plans/12172026-branded-feature-pages",
+  "generatedAt": "2026-12-17",
+  "status": "In Progress",
+  "items": [
+    {
+      "id": "T1",
+      "title": "Render the published module on a site without a shared wrapper",
+      "surface": "ui",
+      "precondition": "Use the compiled renderer and tested presentation import.",
+      "steps": [
+        "Open the Events and Donations index, detail and thank-you pages of the generated test site at 1440, 390 and 320 px.",
+        "Verify the same shared import appears once and the width matches the viewport."
+      ],
+      "expected": "The site keeps its own fonts and colors. Controls remain on screen.",
+      "status": "pass",
+      "evidence": "15 local browser replays passed on 5 pages using the compiled renderer helper. All four focused tests passed.",
+      "notes": "No site settings changed.",
+      "waiver": ""
+    },
+    {
+      "id": "T2",
+      "title": "Compare deployed views with an ordinary site",
+      "surface": "ui",
+      "precondition": "Both app imports published and renderer release healthy.",
+      "steps": [
+        "Repeat T1 on public URLs. Check a regular site with the Store loader and an unrelated page."
+      ],
+      "expected": "One styled page per feature, no request for this script on an unrelated page.",
+      "status": "pending",
+      "evidence": "Record live observations on the release pull request.",
+      "notes": "",
+      "waiver": ""
+    }
+  ]
+}
