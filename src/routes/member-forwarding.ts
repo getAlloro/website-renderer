@@ -57,7 +57,7 @@ export interface UpstreamCall {
   path:
     | '/code' | '/verify' | '/session' | '/signout' | '/files/open'
     | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'
-    | '/home'
+    | '/home' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
     | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
     | '/community/posts/report'
@@ -73,7 +73,7 @@ export interface UpstreamCall {
   /** Read only from the renderer's own enrollment cookie; never a browser-provided header. */
   enrollmentToken?: string | null;
   // Legacy payloads retain their types; new door inputs are separately whitelisted and typed.
-  body?: Record<string, string | boolean | Record<string, unknown>> | MemberDoorBody | MembershipDoorBody | WorkspaceBody;
+  body?: Record<string, string | boolean | number | Record<string, unknown>> | MemberDoorBody | MembershipDoorBody | WorkspaceBody;
 }
 
 /**

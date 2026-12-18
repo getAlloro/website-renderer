@@ -342,7 +342,7 @@ membersRouter.get(`${FILES_PATH}:id`, async (req: Request, res: Response) => {
 const COURSE_SLUG_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COURSE_SLUG_MAX_LENGTH = 120;
 
-type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo' | '/home'>;
+type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo' | '/home' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'>;
 
 function notFound(res: Response): void {
   fail(res, 404, 'NOT_FOUND', 'Not found.');
@@ -353,7 +353,7 @@ function notFound(res: Response): void {
  * through. The app is asked signed in or not, so a site with courses off answers 404 here
  * exactly as the app does.
  */
-async function forwardCourseCall(req: Request, res: Response, path: CourseCall, body: Record<string, string> = {}): Promise<void> {
+async function forwardCourseCall(req: Request, res: Response, path: CourseCall, body: Record<string, string | number> = {}): Promise<void> {
   res.set('Cache-Control', 'private, no-store').vary('Cookie');
   const ctx = context(req, res);
   if (!ctx) return;
@@ -382,6 +382,27 @@ membersRouter.get('/_members/home', async (req: Request, res: Response) => {
   res.set('X-Robots-Tag', 'noindex, nofollow');
   await forwardCourseCall(req, res, '/home');
 });
+
+// Private dashboard tools. The session and site come only from the renderer context.
+const toolFields = {
+  '/dashboard': [],
+  '/search': ['q', 'page', 'kind'],
+  '/updates': [],
+  '/updates/read': ['kind', 'key', 'version'],
+  '/lessons/open': ['postId', 'slug', 'path'],
+} as const;
+
+for (const path of Object.keys(toolFields) as Array<keyof typeof toolFields>) {
+  membersRouter.post('/_members' + path, async (req: Request, res: Response) => {
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    const body: Record<string, string | number> = {};
+    for (const field of toolFields[path]) {
+      const value: unknown = req.body?.[field];
+      if (typeof value === 'string' || (field === 'page' && typeof value === 'number')) body[field] = value;
+    }
+    await forwardCourseCall(req, res, path, body);
+  });
+}
 
 membersRouter.get('/_members/courses', async (req: Request, res: Response) => {
   await forwardCourseCall(req, res, '/courses/list');
