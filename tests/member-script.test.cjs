@@ -49,7 +49,7 @@ test('no fallback while disabled, in preview or with an unusable configured orig
 
 test('real page route follows the site switch, without changing preview assembly or the saved project', async t => {
   const { siteRoute, assembleHtml } = require('../dist/routes/site');
-  const project = { id: 'site', generated_hostname: 'one', wrapper: '', members_enabled: true };
+  const project = { id: 'site', generated_hostname: 'one', wrapper: '', members_enabled: true, domain_verified_at: '2026-01-01' };
   const entry = { id: 'login', path: '/member-login', status: 'published', sections: [{ name: 'main', content: login }] };
   t.mock.method(require('../dist/lib/apiBaseUrl'), 'getApiBaseUrl', () => base);
   t.mock.method(require('../dist/services/project.service'), 'getProjectByHostname', async () => project);

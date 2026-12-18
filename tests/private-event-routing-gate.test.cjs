@@ -70,7 +70,7 @@ before(async () => {
 });
 after(() => new Promise(resolve => server.close(resolve)));
 beforeEach(() => {
-  project = { id: 'synthetic-site', custom_domain: HOST, custom_domain_alt: ALT, members_enabled: true, template_id: null, display_name: 'Synthetic' };
+  project = { id: 'synthetic-site', custom_domain: HOST, custom_domain_alt: ALT, domain_verified_at: '2026-01-01', members_enabled: true, template_id: null, display_name: 'Synthetic' };
   rules = [{ id: 'rule-a', project_id: project.id, path: PATH, require_groups: true, group_id: 'allowed' }];
   sessions = []; failure = null; isPublished = true; configuredRedirect = null; oldDomain = false; reads = []; pageReads = 0;
   access.resetMemberAccessMemo();

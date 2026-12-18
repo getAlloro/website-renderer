@@ -96,7 +96,7 @@ before(async () => {
 });
 after(() => server.close());
 beforeEach(() => {
-  project = { id: 'site-a', members_enabled: true, custom_domain: 'synthetic.test', custom_domain_alt: HOST,
+  project = { id: 'site-a', members_enabled: true, custom_domain: 'synthetic.test', custom_domain_alt: HOST, domain_verified_at: '2026-01-01',
     template_id: null, header: '', footer: '', wrapper: '<html><head></head><body>{{slot}}</body></html>' };
   rules = [{ id: 'rule-a', project_id: project.id, path: PATH, require_groups: true }];
   groups = [{ page_access_id: 'rule-a', project_id: project.id, group_id: 'group-a' }];

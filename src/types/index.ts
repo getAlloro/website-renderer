@@ -36,6 +36,8 @@ export interface Project {
   generated_hostname: string;
   custom_domain: string | null;
   custom_domain_alt: string | null;
+  /** Set once the custom domain is verified; the site is live (indexable) only then. */
+  domain_verified_at?: Date | string | null;
   status: ProjectStatus;
   selected_place_id: string | null;
   selected_place_ids: string[] | string | null;
