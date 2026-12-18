@@ -1,5 +1,6 @@
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { robotsCacheKey, sitemapCacheKey } from '../lib/cacheVersion';
 import type { Project } from '../types';
 import { excludeGatedPosts, gatedPostPath, listGatedPaths, listGatedPosts, matchGatedPath } from './member-access.service';
 
@@ -60,18 +61,18 @@ function xmlEscape(value: string): string {
 export async function buildRobotsTxt(project: Project): Promise<string> {
   const redis = getRedis();
   const host = primaryPublicHost(project);
-  const cacheKey = `robots:${project.id}`;
+  const cacheKey = robotsCacheKey(project.id);
   const robots = `User-agent: *\nAllow: /\n\nSitemap: https://${host}/sitemap.xml\n`;
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached === robots) return cached;
   } catch {
     // cache miss/error — build fresh
   }
 
   try {
-    await redis.set(cacheKey, robots, 'EX', CACHE_TTL);
+    if (cacheKey) await redis.set(cacheKey, robots, 'EX', CACHE_TTL);
   } catch {
     // non-fatal
   }
@@ -151,10 +152,10 @@ function cachedSitemapUsesHost(xml: string, host: string): boolean {
 async function buildCachedSitemapXml(project: Project, gatedPostIds: readonly string[]): Promise<string> {
   const redis = getRedis();
   const host = primaryPublicHost(project);
-  const cacheKey = `sitemap:${project.id}`;
+  const cacheKey = sitemapCacheKey(project.id);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached && cachedSitemapUsesHost(cached, host)) return cached;
   } catch {
     // cache miss/error — build fresh
@@ -216,7 +217,7 @@ async function buildCachedSitemapXml(project: Project, gatedPostIds: readonly st
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlBlocks}\n</urlset>\n`;
 
   try {
-    await redis.set(cacheKey, xml, 'EX', CACHE_TTL);
+    if (cacheKey) await redis.set(cacheKey, xml, 'EX', CACHE_TTL);
   } catch {
     // non-fatal
   }

@@ -25,6 +25,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { siteCacheKey } from '../lib/cacheVersion';
 import { excludeGatedPosts, listGatedPostIds, postGateCacheTag, toPostGateSite, type PostGateSite } from './member-access.service';
 
 /** Must match src/config/menuItems.ts in getAlloro/alloro. */
@@ -103,10 +104,10 @@ async function fetchAutofillPosts(
   if (postTypeIds.length === 0) return [];
 
   const redis = getRedis();
-  const cacheKey = `menuposts:${projectId}:${[...postTypeIds].sort().join(',')}${postGateCacheTag(gatedPostIds)}`;
+  const cacheKey = siteCacheKey(`menuposts:${projectId}:${[...postTypeIds].sort().join(',')}${postGateCacheTag(gatedPostIds)}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return excludeGatedPosts(JSON.parse(cached) as AutofillPost[], gatedPostIds);
   } catch {
     // Cache miss or Redis down — fall through to DB
@@ -137,7 +138,7 @@ async function fetchAutofillPosts(
   const rows = excludeGatedPosts(fetched, gatedPostIds);
 
   try {
-    await redis.set(cacheKey, JSON.stringify(rows), 'EX', AUTOFILL_POSTS_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(rows), 'EX', AUTOFILL_POSTS_TTL);
   } catch {
     // Cache write failure is non-fatal
   }

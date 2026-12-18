@@ -50,6 +50,7 @@ after(() => {
 const { resolvePostBlocks } = require('../dist/services/postblock.service');
 const { resolveReviewBlocks } = require('../dist/services/review.service');
 const { resolveMenus } = require('../dist/services/menu.service');
+const { prepareSiteCache, runInCacheScope } = require('../dist/lib/cacheVersion');
 const { renderPage } = require('../dist/utils/renderer');
 const { withAlloroCredit } = require('../dist/utils/alloro-credit');
 const { getPaginationScript } = require('../dist/utils/pagination-client');
@@ -129,12 +130,16 @@ test('post content with $$ and $\' renders verbatim in a post block', async () =
 });
 
 test('menu labels with $$ and $\' render verbatim', async () => {
-  cache['menu:project:main'] = JSON.stringify([{
+  cache['menu:project:main:cv0'] = JSON.stringify([{
     id: 'item-1', menu_id: 'menu-1', parent_id: null, label: "Fees $$ and $' more",
     url: '/fees', target: '_self', order_index: 0, item_type: null,
   }]);
   const page = "<header>BEFORE {{ menu id='main' }} AFTER</header>";
-  const html = await resolveMenus(page, 'project');
+  // The cached menu is read inside a request cache scope (cgen missing = 0).
+  const html = await runInCacheScope(async () => {
+    await prepareSiteCache('project', null, false);
+    return resolveMenus(page, 'project');
+  });
 
   assert.equal(count(html, 'Fees $$ and $&#39; more'), 1);
   assert.equal(count(html, 'BEFORE'), 1);

@@ -10,6 +10,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { prepareSiteCache, runInCacheScope, siteCacheKey } from '../lib/cacheVersion';
 import {
   getProjectByHostname,
   getProjectByCustomDomain,
@@ -104,6 +105,7 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: 'Project not found' });
     return;
   }
+  await prepareSiteCache(project.id, project.template_id, false);
 
   const page = clamp(parseInt(req.query.page as string, 10) || 1, 1, Infinity);
   const perPage = clamp(parseInt(req.query.per_page as string, 10) || 9, 1, 50);
@@ -125,14 +127,14 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
 
   // Cache check
   const redis = getRedis();
-  const cacheKey = `api:posts:${project.id}:${postTypeSlug}:${hashParams([
+  const cacheKey = siteCacheKey(`api:posts:${project.id}:${postTypeSlug}:${hashParams([
     POSTS_RESPONSE_SCHEMA, String(page), String(perPage), order, orderBy,
     cats.join(','), tags.join(','), ids.join(','), excIds.join(','),
     ...(specialty ? ['specialty', specialty] : []),
-  ])}${postGateCacheTag(gatedPostIds)}`;
+  ])}${postGateCacheTag(gatedPostIds)}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) {
       res.json(JSON.parse(cached));
       return;
@@ -287,7 +289,7 @@ async function postsHandler(req: Request, res: Response): Promise<void> {
   };
 
   try {
-    await redis.set(cacheKey, JSON.stringify(payload), 'EX', API_CACHE_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(payload), 'EX', API_CACHE_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
@@ -307,6 +309,7 @@ async function reviewsHandler(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: 'Project not found' });
     return;
   }
+  await prepareSiteCache(project.id, project.template_id, false);
 
   const page = clamp(parseInt(req.query.page as string, 10) || 1, 1, Infinity);
   const perPage = clamp(parseInt(req.query.per_page as string, 10) || 6, 1, 50);
@@ -323,7 +326,7 @@ async function reviewsHandler(req: Request, res: Response): Promise<void> {
 
   // Cache check
   const redis = getRedis();
-  const cacheKey = `api:reviews:${project.id}:${hashParams([
+  const cacheKey = siteCacheKey(`api:reviews:${project.id}:${hashParams([
     scope.locationIds.join(','),
     scope.placeIds.join(','),
     locationParam,
@@ -331,10 +334,10 @@ async function reviewsHandler(req: Request, res: Response): Promise<void> {
     String(perPage),
     order,
     String(minRating),
-  ])}`;
+  ])}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) {
       res.json(JSON.parse(cached));
       return;
@@ -365,7 +368,7 @@ async function reviewsHandler(req: Request, res: Response): Promise<void> {
   };
 
   try {
-    await redis.set(cacheKey, JSON.stringify(payload), 'EX', API_CACHE_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(payload), 'EX', API_CACHE_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
@@ -379,5 +382,9 @@ async function reviewsHandler(req: Request, res: Response): Promise<void> {
 
 export const apiRouter = Router();
 
-apiRouter.get('/api/posts/:hostname/:postTypeSlug', rateLimiter, postsHandler);
-apiRouter.get('/api/reviews/:hostname', rateLimiter, reviewsHandler);
+/** Each request reads its site's cache version once (lib/cacheVersion). */
+const inCacheScope = (handler: (req: Request, res: Response) => Promise<void>) =>
+  (req: Request, res: Response): Promise<void> => runInCacheScope(() => handler(req, res));
+
+apiRouter.get('/api/posts/:hostname/:postTypeSlug', rateLimiter, inCacheScope(postsHandler));
+apiRouter.get('/api/reviews/:hostname', rateLimiter, inCacheScope(reviewsHandler));

@@ -13,6 +13,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { shopBlockCacheKey } from '../lib/cacheVersion';
 import {
   SHOP_BLOCK_REGEX,
   hasShopBlockShortcodes,
@@ -23,10 +24,6 @@ import {
 } from '../utils/shortcodes';
 
 export const SHOP_BLOCK_TTL = 60; // 1 minute: an edit in the Store shows up within a minute without ?nocache=1
-
-function cacheKey(projectId: string): string {
-  return `shopblock:${projectId}`;
-}
 
 interface ProductRow {
   id: string;
@@ -113,15 +110,16 @@ export async function loadShopProducts(projectId: string): Promise<ShopBlockProd
 
 async function readProducts(projectId: string): Promise<ShopBlockProduct[]> {
   const redis = getRedis();
+  const cacheKey = shopBlockCacheKey(projectId);
   try {
-    const cached = await redis.get(cacheKey(projectId));
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached !== null) return JSON.parse(cached) as ShopBlockProduct[];
   } catch {
     // Cache miss or Redis down: fall through to DB
   }
   const products = await loadShopProducts(projectId);
   try {
-    await redis.set(cacheKey(projectId), JSON.stringify(products), 'EX', SHOP_BLOCK_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(products), 'EX', SHOP_BLOCK_TTL);
   } catch {
     // Cache write failure is non-fatal
   }

@@ -46,7 +46,7 @@ import { localizeVersionedImports } from '../utils/versionedImports';
 import { getApiBaseUrl } from '../lib/apiBaseUrl';
 import type { GateDecision, Project, Page, SeoData, Section } from '../types';
 import { getDb } from '../lib/db';
-import { getRedis } from '../lib/redis';
+import { prepareSiteCache, runInCacheScope } from '../lib/cacheVersion';
 
 function getBusinessName(project: Project): string | undefined {
   if (project.step_gbp_scrape && typeof project.step_gbp_scrape === 'object') {
@@ -505,44 +505,21 @@ async function enforcePostGate(
   return { outcome: 'handled', gatedPostIds };
 }
 
-export async function siteRoute(req: Request, res: Response): Promise<void> {
+/**
+ * Every site request runs in its own cache scope: the site's cache version is read once,
+ * after the host resolves, and every cached block of this render uses it.
+ */
+export function siteRoute(req: Request, res: Response): Promise<void> {
+  return runInCacheScope(() => renderSiteRequest(req, res));
+}
+
+async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   const hostname = res.locals.hostname as string | undefined;
   const customDomain = res.locals.customDomain as string | undefined;
   const pagePath = req.path === '/' ? '/' : req.path;
   const categoryFilters = new URLSearchParams(req.originalUrl.split('?').slice(1).join('?'));
   const isMembershipUtility = /^\/member-(?:billing|join\/[a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.test(pagePath);
   if (isMembershipUtility) markMemberOnly(res);
-
-  // ?nocache=1 — flush all per-site Redis cache keys for this request.
-  // SCAN + per-key DEL: the production Redis is a cluster with the KEYS
-  // command disabled and CROSSSLOT enforcement on multi-key DEL — the old
-  // keys()+del(...) flush silently threw and did NOTHING (verified
-  // 2026-07-02); every "nocache-verified" change had actually propagated
-  // via TTL expiry alone.
-  if (req.query.nocache === '1') {
-    try {
-      const redis = getRedis();
-      // `posts:*` does not match `posts-count:*`, and `menu:*` does not match `menuposts:*`:
-      // the post feed (`api:*`), post counts and menu auto-fill lists are named on their own.
-      const patterns = ['pb:*', 'posts:*', 'posts-count:*', 'api:*', 'sp:*', 'mt:*', 'menu:*', 'menuposts:*', 'tw:*', 'redir:*', 'rb:*', 'reviews:*', 'sitemap:*', 'robots:*', 'form:*', 'imp:*'];
-      for (const pattern of patterns) {
-        let cursor = '0';
-        do {
-          const [next, batch] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', 500);
-          cursor = next;
-          for (const key of batch) {
-            try {
-              await redis.del(key);
-            } catch {
-              // single-key delete failure is non-fatal
-            }
-          }
-        } while (cursor !== '0');
-      }
-    } catch {
-      // Redis flush failure is non-fatal
-    }
-  }
 
   let project = hostname
     ? await getProjectByHostname(hostname)
@@ -595,6 +572,12 @@ export async function siteRoute(req: Request, res: Response): Promise<void> {
     res.status(404).type('html').send(siteNotFoundPage(hostname || customDomain || 'unknown'));
     return;
   }
+
+  // ?nocache=1 refreshes this whole site: its cache version goes up, so every page reads
+  // new keys (at most once per 10 s per site; plans/12182026-no-ticket-render-hang-nocache-plan.md).
+  // Only after the host resolved: an unknown host flushes nothing.
+  const flush = await prepareSiteCache(project.id, project.template_id, req.query.nocache === '1');
+  if (flush === 'flushed' || flush === 'recent') res.set('X-Alloro-Cache', flush);
 
   const businessName = getBusinessName(project);
   const servingHost = primaryPublicHost(project);

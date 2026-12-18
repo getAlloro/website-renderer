@@ -12,6 +12,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { siteCacheKey, templateCacheKey } from '../lib/cacheVersion';
 import {
   parseReviewBlockShortcodes,
   hasReviewBlockShortcodes,
@@ -150,10 +151,10 @@ function buildVisibleReviewQuery(scope: ProjectReviewScope) {
  */
 async function fetchReviewBlock(templateId: string, slug: string): Promise<ReviewBlockRow | null> {
   const redis = getRedis();
-  const cacheKey = `rb:${templateId}:${slug}`;
+  const cacheKey = templateCacheKey(`rb:${templateId}:${slug}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return JSON.parse(cached);
   } catch {
     // Cache miss or Redis down — fall through to DB
@@ -172,7 +173,7 @@ async function fetchReviewBlock(templateId: string, slug: string): Promise<Revie
   }
 
   try {
-    await redis.set(cacheKey, JSON.stringify(row), 'EX', REVIEW_BLOCK_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(row), 'EX', REVIEW_BLOCK_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
@@ -191,10 +192,10 @@ export async function fetchReviews(
 
   const redis = getRedis();
   const filterHash = hashReviewFilters(filters, scope);
-  const cacheKey = `reviews:${filterHash}`;
+  const cacheKey = siteCacheKey(`reviews:${filterHash}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return JSON.parse(cached);
   } catch {
     // Cache miss
@@ -218,7 +219,7 @@ export async function fetchReviews(
     );
 
   try {
-    await redis.set(cacheKey, JSON.stringify(reviews), 'EX', REVIEWS_TTL);
+    if (cacheKey) await redis.set(cacheKey, JSON.stringify(reviews), 'EX', REVIEWS_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
@@ -238,10 +239,10 @@ export async function fetchReviewCount(
 
   const redis = getRedis();
   const filterHash = hashReviewFilters(filters, scope);
-  const cacheKey = `reviews-count:${filterHash}`;
+  const cacheKey = siteCacheKey(`reviews-count:${filterHash}`);
 
   try {
-    const cached = await redis.get(cacheKey);
+    const cached = cacheKey ? await redis.get(cacheKey) : null;
     if (cached) return parseInt(cached, 10);
   } catch {
     // Cache miss
@@ -255,7 +256,7 @@ export async function fetchReviewCount(
   const total = result ? Number(result.total) : 0;
 
   try {
-    await redis.set(cacheKey, String(total), 'EX', REVIEWS_TTL);
+    if (cacheKey) await redis.set(cacheKey, String(total), 'EX', REVIEWS_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
