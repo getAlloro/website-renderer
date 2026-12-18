@@ -138,9 +138,16 @@ const store = new Map();
 const redisOps = [];
 const fakeRedis = {
   get: async (key) => { redisOps.push(['get', key]); return store.has(key) ? store.get(key) : null; },
-  set: async (key, value) => { redisOps.push(['set', key]); store.set(key, value); return 'OK'; },
+  set: async (key, value, ...options) => {
+    redisOps.push(['set', key]);
+    if (options.includes('NX') && store.has(key)) return null;
+    store.set(key, value);
+    return 'OK';
+  },
+  incr: async (key) => { redisOps.push(['incr', key]); const next = (parseInt(store.get(key) ?? '0', 10) || 0) + 1; store.set(key, String(next)); return next; },
   del: async (key) => { redisOps.push(['del', key]); return store.delete(key) ? 1 : 0; },
   scan: async (_cursor, _match, pattern) => {
+    redisOps.push(['scan', pattern]);
     const matcher = new RegExp('^' + pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
     return ['0', [...store.keys()].filter((key) => matcher.test(key))];
   },
@@ -156,6 +163,7 @@ const { removeGatedPostSitemapEntries, removeGatedSitemapEntries } = require('..
 const { extractSubdomain } = require('../dist/middleware/subdomain');
 const { apiRouter } = require('../dist/routes/api');
 const { siteRoute } = require('../dist/routes/site');
+const { prepareSiteCache, runInCacheScope } = require('../dist/lib/cacheVersion');
 
 let server;
 before(async () => {
@@ -447,7 +455,7 @@ test('single post: a post that was cached while public is not served once it is 
   const before = await get('/lessons/secret-one');
   assert.equal(before.status, 200);
   assert.match(before.text, /GATED_ONE_BODY/);
-  assert.deepEqual(keysOf('set', 'sp:'), [`sp:${PROJECT}:lessons:secret-one`], 'cached while it was public, as today');
+  assert.deepEqual(keysOf('set', 'sp:'), [`sp:${PROJECT}:lessons:secret-one:cv0`], 'cached while it was public, under the site cache version');
 
   tables.site_post_access = [{ id: 'pa-1', project_id: PROJECT, post_id: 'p-gated-1' }];
   const afterChange = await get('/lessons/secret-one');
@@ -457,7 +465,7 @@ test('single post: a post that was cached while public is not served once it is 
 
 test('single post: a stale cached entry that is a members-only post under another address is a 404, never content', async () => {
   // The cache says /lessons/welcome is post p-gated-1 (its address changed while the entry was live).
-  store.set(`sp:${PROJECT}:lessons:welcome`, JSON.stringify({
+  store.set(`sp:${PROJECT}:lessons:welcome:cv0`, JSON.stringify({
     postType: { id: 'pt-lessons', slug: 'lessons', name: 'Lessons', single_template: [] },
     post: { ...post('p-gated-1', 'welcome', 'GATED_ONE'), categories: '', tags: '' },
   }));
@@ -493,7 +501,7 @@ test('public feed: members-only posts are absent cold and warm, and the count dr
 
   const written = keysOf('set', 'api:posts:');
   assert.equal(written.length, 1);
-  assert.match(written[0], new RegExp(`^api:posts:${PROJECT}:lessons:[0-9a-f]{12}:g[0-9a-f]{12}$`));
+  assert.match(written[0], new RegExp(`^api:posts:${PROJECT}:lessons:[0-9a-f]{12}:g[0-9a-f]{12}:cv0$`));
   assertNoGatedPost(store.get(written[0]), 'the shared feed cache');
 
   queried.length = 0;
@@ -514,7 +522,7 @@ test('public feed: an access change applies on the next request, with the old en
   tables.site_post_access_groups = [];
   const allPublic = await get('/api/posts/demo/lessons');
   assert.equal(allPublic.json.total, 4);
-  assert.match(keysOf('set', 'api:posts:')[0], new RegExp(`^api:posts:${PROJECT}:lessons:[0-9a-f]{12}$`), 'no members-only posts: the key is what it always was');
+  assert.match(keysOf('set', 'api:posts:')[0], new RegExp(`^api:posts:${PROJECT}:lessons:[0-9a-f]{12}:cv0$`), 'no members-only posts: no gate tag, only the cache version');
 
   tables.site_post_access = [{ id: 'pa-1', project_id: PROJECT, post_id: 'p-gated-1' }];
   const afterGate = await get('/api/posts/demo/lessons');
@@ -539,7 +547,7 @@ test('post list on a public page: members-only posts are not in the HTML, cold, 
 
   const written = keysOf('set', 'posts:');
   assert.equal(written.length, 1);
-  assert.match(written[0], new RegExp(`^posts:${PROJECT}:lessons:[0-9a-f]{12}:g[0-9a-f]{12}$`));
+  assert.match(written[0], new RegExp(`^posts:${PROJECT}:lessons:[0-9a-f]{12}:g[0-9a-f]{12}:cv0$`));
   assertNoGatedPost(store.get(written[0]), 'the shared list cache');
 
   const warm = await get('/');
@@ -554,7 +562,7 @@ test('post list: the paginated count leaves members-only posts out too', async (
   assert.match(res.text, /data-total-posts="2"/);
   assert.match(res.text, /data-total-pages="2"/);
   assertNoGatedPost(res.text, 'the paginated page');
-  assert.match(keysOf('set', 'posts-count:')[0], /:g[0-9a-f]{12}$/);
+  assert.match(keysOf('set', 'posts-count:')[0], /:g[0-9a-f]{12}:cv0$/);
 });
 
 test('post list: an access change applies on the next request', async () => {
@@ -579,16 +587,20 @@ test('auto-filled menu: no members-only post in the nav or in its shared cache',
 
   const written = keysOf('set', 'menuposts:');
   assert.equal(written.length, 1);
-  assert.match(written[0], new RegExp(`^menuposts:${PROJECT}:pt-lessons:g[0-9a-f]{12}$`));
+  assert.match(written[0], new RegExp(`^menuposts:${PROJECT}:pt-lessons:g[0-9a-f]{12}:cv0$`));
   assertNoGatedPost(store.get(written[0]), 'the shared menu cache');
 });
 
 test('auto-filled menu: a cached list that still holds a members-only post is filtered on the way out', async () => {
   const { expandAutofillItems } = require('../dist/services/menu-autofill.service');
   const project = { id: PROJECT, members_enabled: true };
-  const key = `menuposts:${PROJECT}:pt-lessons${access.postGateCacheTag(['p-gated-1', 'p-gated-2'])}`;
+  const key = `menuposts:${PROJECT}:pt-lessons${access.postGateCacheTag(['p-gated-1', 'p-gated-2'])}:cv0`;
   store.set(key, JSON.stringify(tables.posts.map((row) => ({ ...row, post_type_slug: 'lessons', ordered_at: row.published_at }))));
-  const items = await expandAutofillItems(project, tables.menu_items);
+  const items = await runInCacheScope(async () => {
+    await prepareSiteCache(PROJECT, null, false);
+    return expandAutofillItems(project, tables.menu_items);
+  });
+  assert.deepEqual(keysOf('get', 'menuposts:'), [key], 'the cached list was read');
   assert.deepEqual(items.map((item) => item.url).sort(), ['/lessons/basics', '/lessons/welcome']);
 });
 
@@ -661,18 +673,18 @@ for (const membersEnabled of [false, true]) {
     assert.equal(single.headers['x-robots-tag'], undefined);
     assert.equal(/noindex/.test(single.text), false);
 
-    // Every shared key is byte-for-byte the old shape: no members-only suffix anywhere.
+    // Every shared key is the old shape plus the site cache version: no members-only suffix anywhere.
     const written = redisOps.filter(([kind]) => kind === 'set').map(([, key]) => key);
     const shapes = [
-      new RegExp(`^api:posts:${PROJECT}:lessons:[0-9a-f]{12}$`),
-      new RegExp(`^posts:${PROJECT}:lessons:[0-9a-f]{12}$`),
-      new RegExp(`^posts-count:${PROJECT}:lessons:[0-9a-f]{12}$`),
-      new RegExp(`^menuposts:${PROJECT}:pt-lessons$`),
+      new RegExp(`^api:posts:${PROJECT}:lessons:[0-9a-f]{12}:cv0$`),
+      new RegExp(`^posts:${PROJECT}:lessons:[0-9a-f]{12}:cv0$`),
+      new RegExp(`^posts-count:${PROJECT}:lessons:[0-9a-f]{12}:cv0$`),
+      new RegExp(`^menuposts:${PROJECT}:pt-lessons:cv0$`),
       new RegExp(`^sitemap:${PROJECT}$`),
-      new RegExp(`^sp:${PROJECT}:lessons:secret-one$`),
+      new RegExp(`^sp:${PROJECT}:lessons:secret-one:cv0$`),
     ];
     for (const shape of shapes) assert.equal(written.some((key) => shape.test(key)), true, `a key like ${shape} is written`);
-    assert.equal(written.some((key) => /:g[0-9a-f]{12}$/.test(key)), false, 'no key carries a members-only suffix');
+    assert.equal(written.some((key) => /:g[0-9a-f]{12}(:cv\d+)?$/.test(key)), false, 'no key carries a members-only suffix');
 
     // The single post is served from the shared cache the second time, as before.
     queried.length = 0;
@@ -691,18 +703,120 @@ for (const membersEnabled of [false, true]) {
 // ?nocache=1 flush
 // ---------------------------------------------------------------------------
 
-test('?nocache=1 clears the post feed, post counts and menu auto-fill lists along with the rest', async () => {
-  const keys = [
-    `api:posts:${PROJECT}:lessons:abc`, `menuposts:${PROJECT}:pt-lessons`, `posts-count:${PROJECT}:lessons:abc`,
-    `posts:${PROJECT}:lessons:abc`, `sp:${PROJECT}:lessons:welcome`, `sitemap:${PROJECT}`,
-    `posts:${PROJECT}:lessons:abc:g0123456789ab`, `menuposts:${PROJECT}:pt-lessons:g0123456789ab`,
-  ];
-  for (const key of keys) store.set(key, '[]');
-  store.set('unrelated:key', 'stays');
-  assert.equal((await get('/sitemap.xml?nocache=1')).status, 200);
-  const deleted = keysOf('del', '');
-  for (const key of keys) assert.equal(deleted.includes(key), true, `${key} is cleared`);
-  assert.equal(store.get('unrelated:key'), 'stays');
+// plans/12182026-no-ticket-render-hang-nocache-plan.md: one ?nocache=1 raises the site's cache
+// version (cgen:<project>, cgen:t:<template>), so every page of the site reads new keys. O(1): no SCAN.
+
+const TEMPLATE = 'tpl-1';
+const versionedOps = (version) => redisOps.filter(([, key]) => key.endsWith(version));
+
+test('?nocache=1 on any URL of a site bumps its cache version; the next reads of every block use the new suffix', async () => {
+  // Warm the whole site at version 0: post list, counts, menu auto-fill, feed, single post, sitemap.
+  await get('/'); await get('/paged'); await get('/api/posts/demo/lessons'); await get('/lessons/welcome'); await get('/sitemap.xml');
+  for (const prefix of ['posts:', 'posts-count:', 'menuposts:', 'api:posts:', 'sp:']) {
+    assert.equal(keysOf('set', prefix).every((key) => key.endsWith(':cv0')), true, `${prefix} written at :cv0`);
+    assert.equal(keysOf('set', prefix).length > 0, true, `${prefix} was cached`);
+  }
+  assert.equal(store.has(`sitemap:${PROJECT}`), true);
+
+  redisOps.length = 0;
+  const flushed = await get('/sitemap.xml?nocache=1');
+  assert.equal(flushed.status, 200);
+  assert.equal(flushed.headers['x-alloro-cache'], 'flushed');
+  assert.equal(store.get(`cgen:${PROJECT}`), '1');
+  assert.equal(store.get(`cgen:t:${TEMPLATE}`), '1');
+  assert.deepEqual(redisOps.filter(([kind]) => kind === 'scan'), [], 'no SCAN');
+  assert.deepEqual(keysOf('del', '').sort(), [`redir:${PROJECT}`, `robots:${PROJECT}`, `shopblock:${PROJECT}`, `sitemap:${PROJECT}`].sort(),
+    'only the four fixed-name keys are deleted, one DEL each');
+  assert.deepEqual(redisOps.filter(([kind]) => kind === 'incr').map(([, key]) => key).sort(), [`cgen:${PROJECT}`, `cgen:t:${TEMPLATE}`].sort());
+
+  // A normal load of every page now reads and writes version 1 only.
+  redisOps.length = 0;
+  await get('/'); await get('/paged'); await get('/api/posts/demo/lessons'); await get('/lessons/welcome');
+  for (const prefix of ['posts:', 'posts-count:', 'menuposts:', 'api:posts:', 'sp:']) {
+    const touched = keysOf('get', prefix).concat(keysOf('set', prefix));
+    assert.equal(touched.length > 0, true, `${prefix} is read again`);
+    assert.equal(touched.every((key) => key.endsWith(':cv1')), true, `${prefix} uses :cv1 after the flush`);
+  }
+  assert.equal(keysOf('get', 'pb:').every((key) => key.endsWith(':tv1')), true, 'template blocks use :tv1');
+  assert.deepEqual(versionedOps(':cv0'), [], 'nothing reads the old version');
+  assert.deepEqual(redisOps.filter(([kind]) => kind === 'scan'), [], 'no SCAN on a normal request either');
+});
+
+test('?nocache=1 again within 10 s: "recent", and the version does not move', async () => {
+  assert.equal((await get('/?nocache=1')).headers['x-alloro-cache'], 'flushed');
+  redisOps.length = 0;
+  const again = await get('/?nocache=1');
+  assert.equal(again.status, 200);
+  assert.equal(again.headers['x-alloro-cache'], 'recent');
+  assert.equal(store.get(`cgen:${PROJECT}`), '1');
+  assert.deepEqual(redisOps.filter(([kind]) => kind === 'incr' || kind === 'del'), []);
+  assert.equal(keysOf('get', 'posts:').every((key) => key.endsWith(':cv1')), true, 'the page renders with the current version');
+});
+
+test('50 concurrent ?nocache=1 requests to one site make exactly one bump', async () => {
+  const responses = await Promise.all(Array.from({ length: 50 }, () => get('/?nocache=1')));
+  assert.equal(responses.every((res) => res.status === 200), true);
+  assert.equal(responses.filter((res) => res.headers['x-alloro-cache'] === 'flushed').length, 1);
+  assert.equal(responses.filter((res) => res.headers['x-alloro-cache'] === 'recent').length, 49);
+  assert.equal(keysOf('incr', `cgen:${PROJECT}`).length, 1);
+  assert.equal(store.get(`cgen:${PROJECT}`), '1');
+});
+
+test('?nocache=1 leaves an unrelated site and content-addressed keys alone', async () => {
+  const other = ['cgen:project-other', 'cgen:t:tpl-other', 'posts:project-other:lessons:abc:cv5', 'sitemap:project-other', 'menu:project-other:main:cv5'];
+  for (const key of other) store.set(key, 'OTHER');
+  store.set('tw:abc123', 'CSS'); store.set('imp:file.js:v1', 'IMPORT');
+  assert.equal((await get('/?nocache=1')).headers['x-alloro-cache'], 'flushed');
+  for (const key of other) assert.equal(store.get(key), 'OTHER', `${key} untouched`);
+  assert.equal(redisOps.some(([, key]) => key.includes('project-other') || key.includes('tpl-other')), false, 'no command names the other site');
+  assert.equal(store.get('tw:abc123'), 'CSS');
+  assert.equal(store.get('imp:file.js:v1'), 'IMPORT');
+  assert.deepEqual(keysOf('del', 'tw:').concat(keysOf('del', 'imp:')), []);
+});
+
+test('Tailwind CSS is still served from its cache after a flush', async () => {
+  await get('/');
+  const twKeys = keysOf('set', 'tw:');
+  assert.equal(twKeys.length > 0, true, 'the page compiled and cached its CSS');
+  await get('/?nocache=1');
+  redisOps.length = 0;
+  await get('/');
+  assert.deepEqual(keysOf('get', 'tw:'), twKeys, 'the same tw: key is read');
+  assert.deepEqual(keysOf('set', 'tw:'), [], 'and not compiled or written again');
+});
+
+test('?nocache=1 on an unknown host does nothing', async () => {
+  const res = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: server.address().port, method: 'GET', path: '/?nocache=1', headers: { host: 'nobody.sites.getalloro.com' } }, (r) => { r.resume(); r.on('end', () => resolve(r)); });
+    req.on('error', reject); req.end();
+  });
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.headers['x-alloro-cache'], undefined);
+  assert.deepEqual(redisOps.filter(([kind]) => kind !== 'get'), [], 'no flush command');
+  assert.equal([...store.keys()].some((key) => key.startsWith('cgen:') || key.startsWith('cflush:')), false);
+});
+
+test('a Redis that times out still gives a 200 page, and the request waits on Redis only once', async () => {
+  const timedOut = async (kind, key) => {
+    redisOps.push([kind, key]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    throw new Error('Command timed out');
+  };
+  const saved = redisLib.getRedis;
+  redisLib.getRedis = () => ({ get: (key) => timedOut('get', key), set: (key) => timedOut('set', key), del: (key) => timedOut('del', key), incr: (key) => timedOut('incr', key) });
+  try {
+    for (const path of ['/', '/lessons/welcome', '/sitemap.xml', '/?nocache=1']) {
+      redisOps.length = 0;
+      const res = await get(path);
+      assert.equal(res.status, 200, path);
+      if (path === '/') assert.match(res.text, /OPEN_ONE_TITLE/);
+      assert.equal(res.headers['x-alloro-cache'], undefined, `${path}: no flush header when Redis failed`);
+      const waits = path.includes('nocache') ? [['set', `cflush:${PROJECT}`]] : [['get', `cgen:${PROJECT}`], ['get', `cgen:t:${TEMPLATE}`]];
+      assert.deepEqual(redisOps, waits, `${path}: only the version step touched Redis, then the page rendered uncached`);
+    }
+  } finally {
+    redisLib.getRedis = saved;
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 
 import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
+import { siteCacheKey } from '../lib/cacheVersion';
 import { readLayoutChoice } from '../utils/singlePostLayout';
 
 const SINGLE_POST_TTL = 120; // 2 minutes
@@ -80,12 +81,12 @@ export async function getSinglePostData(
   options: { skipCache?: boolean } = {}
 ): Promise<SinglePostResult | null> {
   const redis = getRedis();
-  const cacheKey = `sp:${projectId}:${typeSlug}:${postSlug}`;
+  const cacheKey = siteCacheKey(`sp:${projectId}:${typeSlug}:${postSlug}`);
   const useCache = options.skipCache !== true;
 
   if (useCache) {
     try {
-      const cached = await redis.get(cacheKey);
+      const cached = cacheKey ? await redis.get(cacheKey) : null;
       if (cached) return JSON.parse(cached);
     } catch {
       // Cache miss
@@ -142,7 +143,7 @@ export async function getSinglePostData(
 
   if (useCache) {
     try {
-      await redis.set(cacheKey, JSON.stringify(result), 'EX', SINGLE_POST_TTL);
+      if (cacheKey) await redis.set(cacheKey, JSON.stringify(result), 'EX', SINGLE_POST_TTL);
     } catch {
       // Cache write failure is non-fatal
     }

@@ -7,6 +7,7 @@ const { compile: twCompile, optimize: twOptimize } = require('@tailwindcss/node'
 import { createHash } from 'crypto';
 import path from 'path';
 import { getRedis } from '../lib/redis';
+import { cacheUnavailable } from '../lib/cacheVersion';
 import { inspectGenerationStyle } from './generation-style';
 
 const CACHE_TTL = 60 * 60 * 24; // 24 hours
@@ -106,10 +107,12 @@ async function compileCss(candidates: string[]): Promise<string> {
 async function getCachedOrCompile(candidates: string[]): Promise<string> {
   const hash = hashCandidates(candidates);
   const cacheKey = `${CACHE_PREFIX}${hash}`;
+  // Content-addressed, so never versioned; skipped only once this request found Redis failing.
+  const useCache = !cacheUnavailable();
 
   try {
     const redis = getRedis();
-    const cached = await redis.get(cacheKey);
+    const cached = useCache ? await redis.get(cacheKey) : null;
     if (cached) return cached;
   } catch {
     // Redis unavailable — compile without caching
@@ -119,7 +122,7 @@ async function getCachedOrCompile(candidates: string[]): Promise<string> {
 
   try {
     const redis = getRedis();
-    await redis.set(cacheKey, css, 'EX', CACHE_TTL);
+    if (useCache) await redis.set(cacheKey, css, 'EX', CACHE_TTL);
   } catch {
     // Cache write failure is non-fatal
   }
