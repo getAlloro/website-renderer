@@ -224,7 +224,7 @@ function page(path, content) {
 function site({ membersEnabled = true, gated = true } = {}) {
   return {
     projects: [{
-      id: PROJECT, generated_hostname: 'demo', custom_domain: null, custom_domain_alt: null, archived_at: null,
+      id: PROJECT, generated_hostname: 'demo', custom_domain: null, custom_domain_alt: null, archived_at: null, domain_verified_at: '2026-01-01',
       organization_id: null, template_id: 'tpl-1', members_enabled: membersEnabled, single_layouts: null,
       wrapper: '<html><head><title>T</title></head><body>{{slot}}</body></html>', header: '', footer: '',
     }],

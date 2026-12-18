@@ -15,6 +15,7 @@ import { buildSitemapXml, buildRobotsTxt, primaryPublicHost } from '../services/
 import { siteNotFoundPage } from '../templates/site-not-found';
 import { siteNotReadyPage } from '../templates/site-not-ready';
 import { siteArchivedPage } from '../templates/site-archived';
+import { isSiteLive, NOT_LIVE_ROBOTS_HEADER } from '../services/site-visibility.service';
 import { pageNotFoundPage } from '../templates/page-not-found';
 import { recordPageMiss } from '../services/page-miss.service';
 import { memberForbiddenPage } from '../templates/member-forbidden';
@@ -573,6 +574,13 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  // A site that is not live (no verified custom domain) is hidden from search engines on
+  // every response, and every HTML page also carries the robots meta tag
+  // (services/site-visibility.service.ts). A live site is untouched.
+  const siteLive = isSiteLive(project);
+  if (!siteLive) res.set('X-Robots-Tag', NOT_LIVE_ROBOTS_HEADER);
+  const deliver = (html: string, isPrivate: boolean) => (isPrivate || !siteLive ? forceNoindex(html) : html);
+
   // ?nocache=1 refreshes this whole site: its cache version goes up, so every page reads
   // new keys (at most once per 10 s per site; plans/12182026-no-ticket-render-hang-nocache-plan.md).
   // Only after the host resolved: an unknown host flushes nothing.
@@ -662,7 +670,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   // Artifact page: serve the React app with header/footer/SEO injection
   if (page && page.page_type === 'artifact') {
     const html = addMemberScript(await assembleArtifactHtml(project, page, servingHost));
-    res.type('html').send(isPrivatePage ? forceNoindex(html) : html);
+    res.type('html').send(deliver(html, isPrivatePage));
     return;
   }
 
@@ -721,7 +729,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
           res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
         }
         if (gate === 'allow') markMemberOnly(res);
-        res.type('html').send(gate === 'allow' ? forceNoindex(html) : html);
+        res.type('html').send(deliver(html, gate === 'allow'));
         return;
       }
     }
@@ -730,7 +738,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
     // header, menu and footer), never indexed. A site with no wrapper keeps the standalone page.
     if (pagePath === '/success') {
       if (!project.wrapper) {
-        res.type('html').send(successPage(businessName, project.primary_color ?? undefined));
+        res.type('html').send(deliver(successPage(businessName, project.primary_color ?? undefined), false));
         return;
       }
       const html = await assembleResolvedHtml(project, thankYouPage(businessName), servingHost);
@@ -764,5 +772,5 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
     res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
   }
   if (isPrivatePage) markMemberOnly(res);
-  res.type('html').send(isPrivatePage ? forceNoindex(html) : html);
+  res.type('html').send(deliver(html, isPrivatePage));
 }

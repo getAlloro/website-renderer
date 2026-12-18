@@ -2,6 +2,7 @@ import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
 import { robotsCacheKey, sitemapCacheKey } from '../lib/cacheVersion';
 import type { Project } from '../types';
+import { EMPTY_SITEMAP_XML, isSiteLive, NOT_LIVE_ROBOTS_TXT } from './site-visibility.service';
 import { excludeGatedPosts, gatedPostPath, listGatedPaths, listGatedPosts, matchGatedPath } from './member-access.service';
 
 /**
@@ -59,6 +60,8 @@ function xmlEscape(value: string): string {
 }
 
 export async function buildRobotsTxt(project: Project): Promise<string> {
+  // Not live: crawl allowed (so the noindex is seen), no sitemap, and no cache read or write.
+  if (!isSiteLive(project)) return NOT_LIVE_ROBOTS_TXT;
   const redis = getRedis();
   const host = primaryPublicHost(project);
   const cacheKey = robotsCacheKey(project.id);
@@ -129,6 +132,8 @@ function dropSitemapEntries(xml: string, host: string, shouldDrop: (path: string
  * cached before a post became members-only cannot show it).
  */
 export async function buildSitemapXml(project: Project): Promise<string> {
+  // Not live: an empty sitemap, built without any read and never cached.
+  if (!isSiteLive(project)) return EMPTY_SITEMAP_XML;
   const gatedPosts = await listGatedPosts(project);
   const host = primaryPublicHost(project);
   const xml = await buildCachedSitemapXml(project, gatedPosts.map((post) => post.postId));
