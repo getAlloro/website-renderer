@@ -191,7 +191,7 @@ test('2. every response of a not-live site carries X-Robots-Tag: noindex, nofoll
   rows.redirects = [{ id: 'r1', project_id: 'project-a', from_path: '/old', to_path: '/about', type: 301, is_wildcard: false }];
   const host = 'practice-a.sites.getalloro.com';
   const cases = [
-    ['/', 200], ['/about', 200], ['/missing', 404], ['/about/', 301],
+    ['/', 200], ['/about', 200], ['/missing', 404], ['/about/', 301], ['/old', 301],
     ['/robots.txt', 200], ['/sitemap.xml', 200], ['/success', 200],
   ];
   for (const [path, status] of cases) {
