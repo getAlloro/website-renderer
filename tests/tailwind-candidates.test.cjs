@@ -5,17 +5,15 @@ const { compile, optimize } = require('@tailwindcss/node');
 
 const { extractCandidates } = require('../dist/utils/tailwind');
 
-// The renderer's own compiler setup (src/utils/tailwind.ts getCompiler + compileCss), built
-// here so the compile checks need no Redis: the module's compile path always goes through the cache.
-let compilerPromise = null;
+// The renderer's own compiler setup, built here so the compile checks need no Redis: the module's
+// compile path always goes through the cache. Keep in sync with getCompiler + compileCss in
+// src/utils/tailwind.ts. A fresh compiler per call: build() is cumulative inside one compiler, so a
+// shared one would carry rules from an earlier call into a later one and hide a real difference.
 async function compileCss(candidates) {
-  if (!compilerPromise) {
-    compilerPromise = compile('@import "tailwindcss";', {
-      base: path.dirname(require.resolve('tailwindcss/package.json')),
-      onDependency: () => {},
-    });
-  }
-  const compiler = await compilerPromise;
+  const compiler = await compile('@import "tailwindcss";', {
+    base: path.dirname(require.resolve('tailwindcss/package.json')),
+    onDependency: () => {},
+  });
   return optimize(compiler.build(candidates), { minify: true }).code;
 }
 
@@ -80,6 +78,6 @@ test('site chrome whose inline script builds class strings compiles to the same 
   const oldCandidates = oldExtractCandidates(chrome);
   const newCandidates = extractCandidates(chrome);
   // The candidate sets differ (the new scan reads the script's tokens), but Tailwind makes no CSS from them.
-  assert.notDeepEqual(newCandidates.sort(), oldCandidates.sort());
+  assert.notDeepEqual([...newCandidates].sort(), [...oldCandidates].sort());
   assert.equal(await compileCss(newCandidates), await compileCss(oldCandidates));
 });

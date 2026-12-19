@@ -30,7 +30,7 @@ published legal page: lost width limits and right alignment).
 ## Acceptance
 1. The regex is the pattern above; `extractCandidates` reads `match[1] ?? match[2]` and is exported.
 2. `tests/tailwind-candidates.test.cjs` passes; `npm run build`, `node --test tests/*.test.cjs` and `npm run lint` pass.
-3. With the old regex put back, tests 1, 2 and 5 fail.
+3. With the old regex put back, tests 1, 2, 5 and 6 fail (6 checks first that its fixture changes the candidate set).
 4. On the dev renderer, a test page with the quoted-font class serves CSS with `max-width:360px` and `text-align:right`.
 
 ## Rollback
