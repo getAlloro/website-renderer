@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-var-requires */
+/* eslint-disable-next-line @typescript-eslint/no-require-imports -- unchanged require() load */
 const { compile: twCompile, optimize: twOptimize } = require('@tailwindcss/node') as {
   compile: (css: string, opts: { base: string; onDependency: (p: string) => void }) => Promise<{ build: (candidates: string[]) => string }>;
   optimize: (css: string, opts: { minify: boolean }) => { code: string };
@@ -22,7 +22,9 @@ const TW_CDN_INLINE_RE =
   /<script[^>]*>[\s\S]*?(?:cdn\.tailwindcss\.com|@tailwindcss\/browser)[\s\S]*?<\/script>/gi;
 
 // Candidate extraction: class="..." and className="..."
-const CLASS_ATTR_RE = /(?:class|className)\s*=\s*["']([^"']+)["']/gi;
+// The value runs to the SAME quote that opened it, so an arbitrary value may hold the other quote:
+// class="font-['DM_Sans',sans-serif] …"  and  class='content-["x"] …'
+const CLASS_ATTR_RE = /(?:class|className)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 
 /**
  * Singleton: the compiled Tailwind stylesheet, initialized once on first use.
@@ -44,12 +46,12 @@ function getCompiler(): ReturnType<typeof twCompile> {
  * Extract all potential Tailwind candidate strings from HTML.
  * Pulls values from class="..." attributes and splits on whitespace.
  */
-function extractCandidates(html: string): string[] {
+export function extractCandidates(html: string): string[] {
   const candidates = new Set<string>();
   let match: RegExpExecArray | null;
 
   while ((match = CLASS_ATTR_RE.exec(html)) !== null) {
-    const classStr = match[1];
+    const classStr = match[1] ?? match[2] ?? '';
     for (const cls of classStr.split(/\s+/)) {
       const trimmed = cls.trim();
       if (trimmed) candidates.add(trimmed);
