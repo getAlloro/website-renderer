@@ -56,6 +56,8 @@ export interface Project {
   archived_at: Date | string | null;
   /** The per-site members switch. Absent until the app-side migration has run; absent means off. */
   members_enabled?: boolean | null;
+  /** Per-site private layout. Missing during a staggered rollout means disabled. */
+  member_base_camp_enabled?: boolean | null;
   /** The per-site courses switch (needs members on). Absent until the app-side migration has run; absent means off. */
   courses_enabled?: boolean | null;
   created_at: Date;

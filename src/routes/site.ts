@@ -579,7 +579,6 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   // (services/site-visibility.service.ts). A live site is untouched.
   const siteLive = isSiteLive(project);
   if (!siteLive) res.set('X-Robots-Tag', NOT_LIVE_ROBOTS_HEADER);
-  const deliver = (html: string, isPrivate: boolean) => (isPrivate || !siteLive ? forceNoindex(html) : html);
 
   // ?nocache=1 refreshes this whole site: its cache version goes up, so every page reads
   // new keys (at most once per 10 s per site; plans/12182026-no-ticket-render-hang-nocache-plan.md).
@@ -594,6 +593,14 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   const pageGate = await enforceMemberGate(req, res, project, pagePath, businessName);
   if (pageGate === 'handled') return;
   const isPrivatePage = pageGate === 'allow' || isMembershipUtility;
+  // Presentation only. A noindex page or a private widget alone is insufficient.
+  // Decorate the response after authorization, outside shared HTML caches and previews.
+  const deliver = (html: string, isPrivate: boolean, allowed = pageGate === 'allow') => {
+    const output = isPrivate || !siteLive ? forceNoindex(html) : html;
+    return allowed && project.members_enabled && project.member_base_camp_enabled
+      ? output.replace(/<html(?=[\s>])/i, '$& data-member-page')
+      : output;
+  };
 
   if (servingRedirectDomain) {
     if (!isPrivatePage) res.set('Cache-Control', `public, max-age=${DOMAIN_SWITCH_REDIRECT_MAX_AGE_SECONDS}`);
@@ -729,7 +736,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
           res.set(GENERATION_READY_HEADER, readiness).set('Cache-Control', 'no-store');
         }
         if (gate === 'allow') markMemberOnly(res);
-        res.type('html').send(deliver(html, gate === 'allow'));
+        res.type('html').send(deliver(html, gate === 'allow', pageGate === 'allow' || postGate.outcome === 'allow'));
         return;
       }
     }

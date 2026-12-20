@@ -53,7 +53,8 @@ test('real page route follows the site switch, without changing preview assembly
   const entry = { id: 'login', path: '/member-login', status: 'published', sections: [{ name: 'main', content: login }] };
   t.mock.method(require('../dist/lib/apiBaseUrl'), 'getApiBaseUrl', () => base);
   t.mock.method(require('../dist/services/project.service'), 'getProjectByHostname', async () => project);
-  t.mock.method(require('../dist/services/member-access.service'), 'resolveMemberGate', async () => ({ decision: 'open' }));
+  let decision = 'open';
+  t.mock.method(require('../dist/services/member-access.service'), 'resolveMemberGate', async () => ({ decision }));
   t.mock.method(require('../dist/services/redirect.service'), 'resolveRedirect', async () => null);
   const pages = require('../dist/services/page.service');
   t.mock.method(pages, 'hasPublishedPages', async () => true);
@@ -64,13 +65,23 @@ test('real page route follows the site switch, without changing preview assembly
   }));
   const render = async () => {
     let body;
-    const res = { locals: { hostname: 'one' }, type() { return this; }, send(html) { body = html; } };
+    const res = { locals: { hostname: 'one' }, type() { return this; }, set() { return this; }, vary() { return this; }, send(html) { body = html; } };
     await siteRoute({ path: entry.path, originalUrl: entry.path, headers: {}, query: {} }, res);
     return body;
   };
   assert.equal((await render()).split(script).length, 2);
   assert.equal(project.wrapper, '');
   assert.equal((await assembleHtml(project, entry, 'one.sites.getalloro.com')).includes(script), false);
+  project.wrapper = page('{{slot}}');
+  entry.path = '/member-book-your-session';
+  entry.sections[0].content = '<section data-booking data-alloro-members-only="true"></section>';
+  project.member_base_camp_enabled = true;
+  assert.doesNotMatch(await render(), /data-member-page/, 'a private block on a public page is not a private page');
+  decision = 'allow';
+  assert.match(await render(), /<html data-member-page/);
+  assert.doesNotMatch(await assembleHtml(project, entry, 'one.sites.getalloro.com'), /data-member-page/);
+  project.member_base_camp_enabled = false;
+  assert.doesNotMatch(await render(), /data-member-page/);
   project.members_enabled = false;
   assert.equal((await render()).includes(script), false);
 });
