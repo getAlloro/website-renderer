@@ -176,6 +176,8 @@ function buildFormScript(projectId: string, apiBase: string, guardianNonce?: str
         var payload={projectId:PID,formName:formName,formType:formType,contents:contents,_hp:hp.value,_ts:_ts,_jsc:_jsc};
         if(_ft&&_ft.r){payload.first_touch_referrer=_ft.r;}
         if(_ft&&_ft.u){payload.utm_source=_ft.u;}
+        // The page the visitor sent this from (path only): the app saves it as form_submissions.page_path.
+        payload.page_path=location.pathname;
         var _fid=form.getAttribute('data-form-id');if(_fid){payload.formId=_fid;}
         var _fvid=form.getAttribute('data-form-version-id');if(_fvid){payload.formVersionId=_fvid;}
         // A members-only form (marked by form.service.ts) goes through this site's own address with the

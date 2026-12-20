@@ -41,6 +41,7 @@ check(
   html.includes("payload.first_touch_referrer=_ft.r")
 );
 check("D1: payload carries utm_source", html.includes("payload.utm_source=_ft.u"));
+check("D1: payload carries the page path", html.includes("payload.page_path=location.pathname"));
 
 // D2 — the capture runs before submit, and survives a storage failure.
 check("D2: first-touch is captured into sessionStorage", html.includes("_alloro_ft"));
