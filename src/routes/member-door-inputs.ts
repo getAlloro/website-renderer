@@ -7,6 +7,11 @@ const EVENT_QUANTITY_MAX = 50;
 const EVENT_ANSWERS_MAX = 8;
 const EVENT_ANSWER_KEY_MAX = 40;
 const EVENT_ANSWER_MAX = 2000;
+// A "choose several" answer is a list of picks. Same bounds as the app's pickedAnswer (alloro
+// src/validation/eventAnswers.schemas.ts, from src/config/siteEvents.ts EVENT_QUESTION_CHOICES_MAX and
+// EVENT_QUESTION_CHOICE_MAX). Never stricter than the app: an empty list passes, and the app judges the picks.
+const EVENT_ANSWER_PICKS_MAX = 12;
+const EVENT_ANSWER_PICK_MAX = 120;
 const FORM_TOKEN_MAX = 200;
 const EVENT_WEBSITE_MAX = 500;
 const BOOKING_WEBSITE_MAX = 200;
@@ -17,7 +22,8 @@ const INTAKE_PASS_MAX = 600;
 const INTAKE_RETURN_PATH = /^\/(?!\/)[^\s#\\]{0,299}$/;
 
 type TicketLine = { ticketTypeId: string; quantity: number };
-type EventExtras = { formToken: string; answers?: Record<string, string>; website?: string };
+type EventAnswer = string | string[];
+type EventExtras = { formToken: string; answers?: Record<string, EventAnswer>; website?: string };
 type EventSignupInput = EventExtras & { slug: string; lines: TicketLine[] };
 type EventWaitlistInput = EventExtras & { slug: string; ticketTypeId: string; quantity: number };
 type BookingSlotsInput = { serviceId: number; locationId?: number; staffId?: number; from: string; to: string };
@@ -38,6 +44,10 @@ function isUuid(value: unknown): value is string { return typeof value === 'stri
 function isPositiveInteger(value: unknown, maximum: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= maximum;
 }
+function isEventAnswer(value: unknown): value is EventAnswer {
+  if (!Array.isArray(value)) return isTextWithinLimit(value, EVENT_ANSWER_MAX);
+  return value.length <= EVENT_ANSWER_PICKS_MAX && value.every(pick => isTextWithinLimit(pick, EVENT_ANSWER_PICK_MAX));
+}
 export function parseEventSlug(value: unknown): string | null {
   return isTextWithinLimit(value, EVENT_SLUG_MAX, 1) && /^[a-z0-9-]+$/.test(value) ? value : null;
 }
@@ -51,8 +61,8 @@ function parseEventExtras(body: Record<string, unknown>): EventExtras | null {
   if (body.answers !== undefined) {
     if (!isRecord(body.answers)) return null;
     const entries = Object.entries(body.answers);
-    if (entries.length > EVENT_ANSWERS_MAX || entries.some(([key, value]) => key.length > EVENT_ANSWER_KEY_MAX || !isTextWithinLimit(value, EVENT_ANSWER_MAX))) return null;
-    result.answers = Object.fromEntries(entries) as Record<string, string>;
+    if (entries.length > EVENT_ANSWERS_MAX || entries.some(([key, value]) => key.length > EVENT_ANSWER_KEY_MAX || !isEventAnswer(value))) return null;
+    result.answers = Object.fromEntries(entries) as Record<string, EventAnswer>;
   }
   return result;
 }
