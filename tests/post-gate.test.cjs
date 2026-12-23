@@ -908,3 +908,29 @@ test('native specialty GET controls use public used terms and isolate concurrent
   const feed = await get('/api/posts/demo/lessons?specialty=fundraising&per_page=1');
   assert.equal(feed.status, 200); assert.equal(feed.json.total, 1); assert.deepEqual(feed.json.posts.map(post => post.slug), ['welcome']); assert.equal(feed.json.posts[0].id, 'p-open-1');
 });
+
+test('restricted lessons require both the native post permission and a fresh exact-path decision; no cache', async t => {
+  tables.site_member_sessions = [{ member_id: 'reviewer', group_id: null, guardian_restricted: true }];
+  tables.projects[0].courses_enabled = true;
+  const paths = [];
+  let allowed = false;
+  t.mock.method(require('../dist/routes/member-forwarding'), 'callApp', async call => {
+    paths.push(call.body.path);
+    assert.equal(call.path, '/guardian/gate');
+    return { status: 200, envelope: { success: true, error: null, data: { allowed, kind: 'lesson' } } };
+  });
+  const refusal = await get('/lessons/secret-one', MEMBER);
+  assert.equal(refusal.status, 403);
+  assert.equal(refusal.headers['cache-control'], 'private, no-store');
+  assert.doesNotMatch(refusal.text, /GATED_ONE/);
+  allowed = true;
+  assert.equal((await get('/lessons/secret-two', MEMBER)).status, 403);
+  assert.equal((await get('/lessons//secret-one', MEMBER)).status, 403);
+  const result = await get('/lessons/secret-one', MEMBER);
+  assert.equal(result.status, 200);
+  assert.match(result.text, /GATED_ONE_BODY/);
+  assert.doesNotMatch(result.text, /_alloro_ft/);
+  assert.equal(result.headers['cache-control'], 'private, no-store');
+  assert.deepEqual(paths, ['/lessons/secret-one', '/lessons/secret-one']);
+  assert.deepEqual(keysOf('get', 'sp:').concat(keysOf('set', 'sp:')), []);
+});

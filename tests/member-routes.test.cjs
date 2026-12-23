@@ -518,3 +518,148 @@ test('member tools scope requests to the site cookie and known inputs', async ()
     assert.deepEqual(call.body, fields);
   }
 });
+
+function privateGuardian(path, kind) {
+  tables.site_page_access.push({ id: 'g-' + path, path });
+  tables.pages.push(page(path));
+  tables.site_member_sessions = [{ member_id: 'parent', group_id: 'approved', guardian_restricted: true }];
+  upstreamAnswer = () => ({ status: 200, body: { success: true, data: { allowed: true, kind }, error: null } });
+}
+
+test('guardian indexes replace adult markup and integrations even without the shell switch', async () => {
+  tables.projects[0].header = '<nav>ADULT HEADER</nav>';
+  tables.projects[0].footer = 'ADULT FOOTER';
+  for (const kind of ['home', 'events', 'courses', 'forms']) {
+    const path = '/member-' + kind;
+    privateGuardian(path, kind);
+    const response = await request('GET', path + '?q=ignored', { headers: MEMBER_COOKIE });
+    assert.equal(response.status, 200);
+    assert.match(response.text, new RegExp('<main><section data-guardian-page="' + kind + '"></section></main>'));
+    assert.match(response.text, /<html data-member-page/);
+    assert.match(response.text, /alloro-members-v1.js/);
+    assert.doesNotMatch(response.text, /ADULT|CONTENT_OF|_alloro_ft|data-alloro-credit|logo\.png/);
+    assert.equal(response.headers['cache-control'], 'private, no-store');
+    assert.equal(response.headers['referrer-policy'], 'no-referrer');
+    assert.match(response.headers['content-security-policy'], /script-src .*\/api\/imports\//);
+    const call = upstreamCalls.at(-1);
+    assert.equal(call.method, 'POST');
+    assert.equal(call.url, '/api/site-members-public/guardian/gate');
+    assert.equal(call.headers['x-alloro-member-token'], TOKEN);
+    assert.equal(call.headers['x-alloro-site-host'], SITE);
+    assert.equal(call.headers['x-alloro-renderer-secret'], SECRET);
+    assert.deepEqual(call.body, { path });
+  }
+  assert.equal(queried.includes('header_footer_code'), false);
+  assert.equal(queried.includes('website_integrations'), false);
+});
+
+test('only managed guardian scripts from the same app are delivered on private pages', async () => {
+  privateGuardian('/member-home', 'home');
+  const api = process.env.API_BASE_URL;
+  tables.projects[0].wrapper = '<html><body>{{slot}}' +
+    '<script src="' + api.replace('127.0.0.1', 'worktree.localhost') + '/api/imports/alloro-member-portal-v1.js"></script>' +
+    '<script src="/api/imports/alloro-members-v1.js"></script>' +
+    '<script src="https://other.test/api/imports/alloro-events-v2.js"></script>' +
+    '<script src="' + api + '/api/imports/tracking.js"></script></body></html>';
+  const r = await request('GET', '/member-home', { headers: MEMBER_COOKIE });
+  assert.equal(r.status, 200);
+  assert.ok(r.text.includes(api + '/api/imports/alloro-member-portal-v1.js'));
+  assert.ok(r.text.includes(api + '/api/imports/alloro-members-v1.js'));
+  assert.doesNotMatch(r.text, /alloro-events-v2|tracking\.js|other\.test|worktree\.localhost/);
+});
+
+test('guardian permission is additional, rechecked on every visit, and any incomplete gate fails closed', async () => {
+  privateGuardian('/member-home', 'home');
+  tables.site_page_access_groups = [{ group_id: 'different-group' }];
+  assert.equal((await request('GET', '/member-home', { headers: MEMBER_COOKIE })).status, 403);
+  assert.equal(upstreamCalls.length, 0);
+  tables.site_page_access_groups = [];
+  assert.equal((await request('GET', '/member-home', { headers: MEMBER_COOKIE })).status, 200);
+  for (const [status, data] of [[200, { allowed: false, kind: null }], [200, { allowed: 'true', kind: 'home' }],
+    [200, { allowed: true, kind: 'events' }], [503, { allowed: true, kind: 'home' }], [200, null]]) {
+    upstreamAnswer = () => ({ status, body: { success: true, error: null, data } });
+    const response = await request('GET', '/member-home', { headers: MEMBER_COOKIE });
+    assert.equal(response.status, 403);
+    assert.equal(response.headers['cache-control'], 'private, no-store');
+    assert.doesNotMatch(response.text, /CONTENT_OF|data-guardian-page/);
+  }
+  tables.site_member_sessions = [{ member_id: 'adult', group_id: 'approved', guardian_restricted: false }];
+  const count = upstreamCalls.length;
+  assert.match((await request('GET', '/member-home', { headers: MEMBER_COOKIE })).text, /CONTENT_OF_/);
+  tables.site_member_sessions[0].guardian_restricted = true;
+  assert.match((await request('GET', '/about', { headers: MEMBER_COOKIE })).text, /CONTENT_OF_/);
+  assert.equal(upstreamCalls.length, count);
+});
+
+test('no guardian alias, account utility or artifact can borrow the home approval', async () => {
+  privateGuardian('/member-home', 'home');
+  for (const path of ['/member-home/x', '/member-home/', '/portal', '/portal/assets/app.js', '/base-camp/adc',
+    '/member-login?dashboard=1', '/member-billing', '/member-join/level']) {
+    const r = await request('GET', path, { headers: MEMBER_COOKIE });
+    assert.equal(r.status, 403, path);
+    assert.doesNotMatch(r.text, /CONTENT_OF|MEMBER_ASSET|MEMBER_APP/);
+    assert.equal(r.headers['cache-control'], 'private, no-store');
+  }
+});
+
+test('approved event and assigned form retain native detail; only the private form handler is nonced', async () => {
+  for (const [path, kind] of [['/events/sailing', 'detail'], ['/forms/permission', 'form']]) {
+    privateGuardian(path, kind);
+    const res = await request('GET', path, { headers: MEMBER_COOKIE });
+    assert.equal(res.status, 200);
+    assert.ok(res.text.includes('CONTENT_OF_' + path));
+    assert.doesNotMatch(res.text, /_alloro_ft|data-guardian-page|Powered by Alloro|logo\.png/);
+    if (kind === 'form') {
+      assert.match(res.text, /<main><p>CONTENT_OF_\/forms\/permission<\/p><\/main>/);
+      const nonce = res.text.match(/data-alloro-form-handler nonce="([^"]+)"/)?.[1];
+      assert.ok(nonce && res.headers['content-security-policy'].includes("'nonce-" + nonce + "'"));
+      assert.ok(res.text.includes('[data-alloro-members-only="true"]'));
+      assert.ok(res.text.includes('/_members/forms/submit'));
+    } else assert.doesNotMatch(res.text, /data-alloro-form-handler/);
+  }
+});
+
+test('dedicated opt-in inquiry suppresses injected analytics without changing an ordinary public page', async () => {
+  tables.projects[0].member_camp_layout = { guardianApplication: { enabled: true, path: '/family-inquiry' } };
+  tables.projects[0].member_base_camp_enabled = true;
+  tables.projects[0].wrapper = '<html><body>{{slot}}<script src="/api/imports/alloro-members-v1.js"></script></body></html>';
+  tables.pages.push(page('/family-inquiry', { sections: [{ name: 'inquiry', content:
+    '<section data-guardian-application></section><script src="/api/imports/alloro-member-application-v1.js"></script>' }] }));
+  const res = await request('GET', '/family-inquiry');
+  assert.equal(res.status, 200);
+  assert.doesNotMatch(res.text, /data-member-page|_alloro_ft|alloro-members-v1|data-alloro-credit/);
+  assert.ok(res.text.includes(process.env.API_BASE_URL + '/api/imports/alloro-member-application-v1.js'));
+  assert.equal(res.headers['cache-control'], 'private, no-store');
+  assert.equal(queried.includes('website_integrations'), false);
+  assert.equal(queried.includes('header_footer_code'), false);
+  assert.match((await request('GET', '/about')).text, /_alloro_ft/);
+  tables.projects[0].member_base_camp_enabled = false;
+  assert.match((await request('GET', '/family-inquiry')).text, /_alloro_ft/);
+});
+
+test('public guardian routes accept only the four adult inquiry fields and never pass a session', async () => {
+  const body = { parentName: 'Morgan Example', parentEmail: 'guardian@example.invalid', guardian: true, ageRange: '14-15' };
+  const path = '/_members/guardian/inquiry';
+  const headers = { ...JSON_POST, ...MEMBER_COOKIE };
+  const app = await request('GET', '/_members/guardian/application', { headers: MEMBER_COOKIE });
+  assert.equal(app.status, 200);
+  assert.equal(app.headers['cache-control'], 'private, no-store');
+  const received = { success: true, error: null, data: { received: true } };
+  upstreamAnswer = () => ({ status: 201, body: received });
+  const saved = await request('POST', path, { headers, body });
+  assert.equal(saved.status, 201);
+  assert.deepEqual(saved.json, received);
+  assert.deepEqual(upstreamCalls.map(c => [c.method, c.url]), [
+    ['GET', '/api/site-members-public/guardian/application'], ['POST', '/api/site-members-public/guardian/inquiry'],
+  ]);
+  assert.deepEqual(upstreamCalls[1].body, body);
+  for (const call of upstreamCalls) assert.equal(call.headers['x-alloro-member-token'], undefined);
+  for (const change of [{ childName: 'X' }, { ageRange: '11' }, { guardian: false }, { memberId: 'id' }, { parentEmail: '' }]) {
+    assert.equal((await request('POST', path, { headers, body: { ...body, ...change } })).status, 400);
+  }
+  assert.equal((await request('POST', path + '?name=invalid', { headers, body })).status, 400);
+  assert.equal((await request('POST', path, { headers: { ...headers, origin: 'https://other.test' }, body })).status, 403);
+  assert.equal((await request('POST', path, { headers, body: { parentName: 'A'.repeat(9000) } })).status, 413);
+  assert.equal((await request('POST', '/_members/guardian/gate', { headers, body: {} })).status, 404);
+  assert.equal(upstreamCalls.length, 2);
+});

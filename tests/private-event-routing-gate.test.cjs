@@ -46,6 +46,7 @@ function query(expression) {
   for (const method of ['insert', 'update', 'delete', 'del', 'truncate']) chain[method] = () => { throw new Error('Renderer mutation refused'); };
   return chain;
 }
+query.raw = sql => sql;
 query.fn = { now: () => '2026-12-10' };
 database.getDb = () => query;
 redis.getRedis = () => ({ get: async () => null, set: async () => undefined });

@@ -201,7 +201,7 @@ export async function getMemberForSession(projectId: string, tokenSha256Hex: str
 
   return withMissingTablesAs<MemberSession | null>(null, async () => {
     const db = getDb();
-    const rows: Array<{ member_id: string; group_id: string | null }> = await db(`${SESSIONS_TABLE} as s`)
+    const rows: Array<{ member_id: string; group_id: string | null; guardian_restricted: boolean }> = await db(`${SESSIONS_TABLE} as s`)
       .join(`${MEMBERS_TABLE} as m`, function () {
         this.on('m.id', '=', 's.member_id').andOn('m.project_id', '=', 's.project_id');
       })
@@ -213,15 +213,18 @@ export async function getMemberForSession(projectId: string, tokenSha256Hex: str
       .whereNull('s.revoked_at')
       .where('s.expires_at', '>', db.fn.now())
       .where('m.status', 'active')
-      .select('m.id as member_id', 'g.group_id as group_id');
+      // Keep the renderer compatible before the additive app migration. Only SQL NULL is unrestricted.
+      .select('m.id as member_id', 'g.group_id as group_id',
+        db.raw("(to_jsonb(m)->>'guardian_access') IS NOT NULL AS guardian_restricted"));
 
     if (rows.length === 0) return null;
     const groupIds = rows.map((row) => row.group_id).filter((groupId): groupId is string => typeof groupId === 'string');
-    return { memberId: rows[0].member_id, groupIds };
+    return { memberId: rows[0].member_id, groupIds, ...(rows[0].guardian_restricted ? { guardianRestricted: true } : {}) };
   });
 }
 
 export interface MemberGateResult {
+  guardianRestricted?: true;
   decision: GateDecision;
   access: MemberPageAccess | null;
 }
@@ -242,7 +245,8 @@ export async function resolveMemberGate(
 
   const token = readToken();
   const member = token ? await getMemberForSession(project.id, hashSessionToken(token)) : null;
-  return { decision: decidePageGate({ access, isMembersEnabled, member }), access };
+  return { decision: decidePageGate({ access, isMembersEnabled, member }), access,
+    ...(member?.guardianRestricted ? { guardianRestricted: true } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -361,6 +365,7 @@ export function findGatedPost(gated: readonly GatedPost[], typeSlug: string, pos
 }
 
 export interface PostGateResult {
+  guardianRestricted?: true;
   decision: GateDecision;
   /** The access rule of the post at this address, or null when it is open to everyone. */
   access: MemberPostAccess | null;
@@ -407,5 +412,6 @@ export async function resolvePostGate(
 
   const token = readToken();
   const member = token ? await getMemberForSession(site.id, hashSessionToken(token)) : null;
-  return { decision: decideGate({ access, isMembersEnabled, member }), access, gatedPostIds: ids };
+  return { decision: decideGate({ access, isMembersEnabled, member }), access, gatedPostIds: ids,
+    ...(member?.guardianRestricted ? { guardianRestricted: true } : {}) };
 }

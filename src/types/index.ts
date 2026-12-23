@@ -56,6 +56,9 @@ export interface Project {
   archived_at: Date | string | null;
   /** The per-site members switch. Absent until the app-side migration has run; absent means off. */
   members_enabled?: boolean | null;
+  /** Per-site private layout. Missing during a staggered rollout means disabled. */
+  member_base_camp_enabled?: boolean | null;
+  member_camp_layout?: { guardianApplication?: { enabled?: boolean; path?: string } } | null;
   /** The per-site courses switch (needs members on). Absent until the app-side migration has run; absent means off. */
   courses_enabled?: boolean | null;
   created_at: Date;
@@ -73,6 +76,8 @@ export interface MemberPageAccess {
 
 /** A signed-in, active member of one site and the groups they are in. */
 export interface MemberSession {
+  /** Presence only, never expose approval metadata to the renderer. */
+  guardianRestricted?: true;
   memberId: string;
   groupIds: string[];
 }

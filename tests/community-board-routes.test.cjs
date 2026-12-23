@@ -114,6 +114,7 @@ const ROUTES = [
   { name: 'one board, page 3', method: 'GET', path: `/_members/community/boards/${BOARD}?page=3`, upstream: '/community/board', sent: { boardId: BOARD, page: '3' } },
   { name: 'one topic', method: 'GET', path: `/_members/community/topics/${TOPIC}`, upstream: '/community/topic', sent: { topicId: TOPIC } },
   { name: 'one topic, page 2', method: 'GET', path: `/_members/community/topics/${TOPIC}?page=2`, upstream: '/community/topic', sent: { topicId: TOPIC, page: '2' } },
+  { name: 'like', method: 'POST', path: '/_members/camp/reaction', body: { postId: POST, active: false }, upstream: '/camp/reaction', sent: { postId: POST, active: false } },
   { name: 'first profile', method: 'POST', path: '/_members/community/profile', body: { displayName: 'Avery K.', agree: 'yes' }, upstream: '/community/profile', sent: { displayName: 'Avery K.', agree: 'yes' } },
   { name: 'rename', method: 'POST', path: '/_members/community/profile', body: { displayName: 'Avery Kay' }, upstream: '/community/profile', sent: { displayName: 'Avery Kay' } },
   { name: 'new topic', method: 'POST', path: `/_members/community/boards/${BOARD}/topics`, body: { title: 'Hello', body: 'First post.' }, upstream: '/community/topics/create', sent: { boardId: BOARD, title: 'Hello', body: 'First post.' } },
@@ -174,6 +175,14 @@ test('an id that is not shaped like an id answers the same 404 as an address tha
   assert.equal(upstreamCalls.length, 0);
 });
 
+test('feed only accepts the selected space, thread or page and ignores identity claims', async () => {
+  const res = await write('POST', '/_members/camp/feed', { boardId: BOARD, page: 2, memberId: POST, organizationId: 2 });
+  assertPrivate(res, 'feed');
+  const call = theCall('feed');
+  assert.equal(call.url, '/api/site-members-public/camp/feed');
+  assert.deepEqual(call.body, { boardId: BOARD, page: 2 });
+});
+
 test('an id in upper case is the same id', async () => {
   await get(`/_members/community/boards/${BOARD.toUpperCase()}`);
   assert.deepEqual(theCall('upper case').body, { boardId: BOARD });
@@ -193,6 +202,8 @@ test('page is digits only: anything else is left out, never forwarded', async ()
 
 test('a write with a missing, empty or wrongly typed field is refused here, and the app is never asked', async () => {
   const cases = [
+    ['POST', '/_members/camp/feed', { page: 0 }],
+    ['POST', '/_members/camp/reaction', { postId: POST, active: 'no' }],
     ['POST', '/_members/community/profile', {}],
     ['POST', '/_members/community/profile', { displayName: '' }],
     ['POST', '/_members/community/profile', { displayName: ['Avery'] }],
