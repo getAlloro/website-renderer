@@ -61,6 +61,7 @@ export interface UpstreamCall {
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
     | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
     | '/community/posts/report' | '/camp/feed' | '/camp/reaction'
+    | '/guardian/gate' | '/guardian/application' | '/guardian/inquiry'
     | '/forms/submit'
     | '/agreements' | '/agreements/open' | '/agreements/sign'
     | MemberDoorPath | MembershipDoorPath | WorkspaceJsonPath | ProfileJsonPath;

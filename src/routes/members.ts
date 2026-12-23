@@ -63,6 +63,7 @@ import express, { Router, Request, Response, NextFunction } from 'express';
 import { memberForbiddenPage } from '../templates/member-forbidden';
 import { pageNotFoundPage } from '../templates/page-not-found';
 import { boundedString, callApp, context, fail, siteHost, unavailable, type Envelope, type UpstreamCall } from './member-forwarding';
+import { guardianApplication } from './guardian';
 import { memberDoorRouter } from './member-door';
 import { membershipDoorRouter } from './membership-door';
 import { workspaceDoorRouter } from './workspace-door';
@@ -105,8 +106,8 @@ function noStore(_req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-// Everything under /_members/community, as the router sees it under /_members.
-const COMMUNITY_SUBPATH = /^\/(?:community|camp)(?:\/|$)/i;
+// Private community, camp and guardian paths, as the router sees them under /_members.
+const COMMUNITY_SUBPATH = /^\/(?:community|camp|guardian)(?:\/|$)/i;
 
 /**
  * Every answer about the community is private to one member, never cached and never indexed: the
@@ -184,6 +185,9 @@ membersRouter.use(workspaceDoorRouter);
 membersRouter.use(profileDoorRouter);
 
 membersRouter.use('/_members', noStore, communityPrivate, requireSameSiteJsonPost, parseJsonBody);
+
+membersRouter.get('/_members/guardian/application', guardianApplication);
+membersRouter.post('/_members/guardian/inquiry', guardianApplication);
 
 membersRouter.post('/_members/code', async (req: Request, res: Response) => {
   const ctx = context(req, res);

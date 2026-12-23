@@ -28,8 +28,8 @@ const FORM_PHOTO_MEMBERS_MESSAGE = 'Photos cannot be sent with this members form
  * - Honeypot hidden field (_hp) — bots fill it, humans don't
  * - Timestamp (_ts) — recorded at page load, validated server-side
  */
-function buildFormScript(projectId: string, apiBase: string): string {
-  return `<script data-alloro-form-handler>
+function buildFormScript(projectId: string, apiBase: string, guardianNonce?: string): string {
+  return `<script data-alloro-form-handler${guardianNonce ? ' nonce="' + guardianNonce + '"' : ''}>
 (function(){
   'use strict';
   var _ts=Date.now();
@@ -43,7 +43,7 @@ function buildFormScript(projectId: string, apiBase: string): string {
   // internal referrer can never masquerade as the entry channel.
   // Storage failures (private mode, disabled) must never break the form.
   var _ft=null;
-  try{
+  ${guardianNonce ? '' : `try{
     var _ftRaw=window.sessionStorage.getItem('_alloro_ft');
     if(_ftRaw){_ft=JSON.parse(_ftRaw);}
     if(!_ft||typeof _ft!=='object'){
@@ -53,7 +53,7 @@ function buildFormScript(projectId: string, apiBase: string): string {
       _ft={r:String(document.referrer||'').slice(0,2048),u:_u.slice(0,100)};
       window.sessionStorage.setItem('_alloro_ft',JSON.stringify(_ft));
     }
-  }catch(_e){_ft=null;}
+  }catch(_e){_ft=null;}`}
   // Badge text colour, picked from the real background behind the form so it
   // meets WCAG AA (4.5:1 for small text): soft grey when it passes, else black or white.
   function alloroBadgeColor(el){
@@ -94,14 +94,14 @@ function buildFormScript(projectId: string, apiBase: string): string {
   document.addEventListener('DOMContentLoaded',function(){
     var API='${apiBase}';
     var PID='${projectId}';
-    var forms=document.querySelectorAll('form:not([data-alloro-ignore])');
+    var forms=document.querySelectorAll('form:not([data-alloro-ignore])${guardianNonce ? '[' + FORM_MEMBERS_ONLY_ATTRIBUTE + '="true"]' : ''}');
     forms.forEach(function(form){
       var hp=document.createElement('input');
       hp.type='text';hp.name='website_url';hp.tabIndex=-1;hp.autocomplete='off';
       hp.setAttribute('aria-hidden','true');
       hp.style.cssText='position:absolute;left:-9999px;opacity:0;height:0;width:0;overflow:hidden;';
       form.appendChild(hp);
-      var badge=document.createElement('a');
+      ${guardianNonce ? '' : `var badge=document.createElement('a');
       badge.href='https://www.alloro.com/alloro-protect';
       badge.target='_blank';badge.rel='noopener noreferrer';
       badge.style.cssText='display:flex;align-items:center;justify-content:center;gap:4px;margin-top:8px;text-decoration:none;';
@@ -118,7 +118,7 @@ function buildFormScript(projectId: string, apiBase: string): string {
       lbl.textContent='Powered by Alloro\\u00ae Protect';
       lbl.style.cssText='font-size:12px;line-height:1.4;color:'+dColor+';font-family:system-ui,sans-serif;text-underline-offset:2px;';
       badge.appendChild(svg);badge.appendChild(lbl);
-      form.parentNode.insertBefore(badge,form.nextSibling);
+      form.parentNode.insertBefore(badge,form.nextSibling);`}
       // The drawn photo picker (form photo uploads, Rev 2): the browser's own file control is hidden, so this
       // writes the chosen names beside 'Add photos' and rings the picker box while the input has keyboard focus.
       form.querySelectorAll('[data-file-picker]').forEach(function(pick){
@@ -373,7 +373,8 @@ export function renderPage(
   codeSnippets?: any[],
   currentPageId?: string,
   projectId?: string,
-  apiBaseUrl?: string
+  apiBaseUrl?: string,
+  guardian?: { formNonce?: string }
 ): string {
   const visibleSections = sections.filter(
     (s) => !isHiddenElement(s.content)
@@ -385,8 +386,9 @@ export function renderPage(
   const cleanFooter = stripFormArtifacts(stripHiddenElements(footer));
   const pageContent = [
     cleanHeader,
-    mainContent,
-    withAlloroCredit(cleanFooter, [cleanHeader, mainContent, cleanFooter].join('\n'), projectId),
+    guardian && !/<main[\s>]/i.test(wrapper) && !/<main[\s>]/i.test(mainContent)
+      ? '<main>' + mainContent + '</main>' : mainContent,
+    guardian ? '' : withAlloroCredit(cleanFooter, [cleanHeader, mainContent, cleanFooter].join('\n'), projectId),
   ].join('\n');
 
   if (!wrapper.includes('{{slot}}')) {
@@ -421,8 +423,8 @@ export function renderPage(
   // Inject default form submission handler on all pages
   // The renderer is the sole authority for this script — any baked-in copies
   // were already stripped from the wrapper and section content above.
-  if (projectId && apiBaseUrl) {
-    const formScript = buildFormScript(projectId, apiBaseUrl);
+  if (projectId && apiBaseUrl && (!guardian || guardian.formNonce)) {
+    const formScript = buildFormScript(projectId, apiBaseUrl, guardian?.formNonce);
     finalHtml = finalHtml.replace(/<\/body>/i, (m) => `${formScript}\n${m}`);
   }
 

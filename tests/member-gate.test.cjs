@@ -424,6 +424,7 @@ function fakeDb(table) {
   }
   return chain;
 }
+fakeDb.raw = sql => sql;
 fakeDb.fn = { now: () => 'now()' };
 database.getDb = () => fakeDb;
 
@@ -564,6 +565,7 @@ test('session groups come from one scoped effective-view query, with no manual-o
   try {
     assert.deepEqual(await access.getMemberForSession('site', access.hashSessionToken(TOKEN)), { memberId: 'member', groupIds: ['paid-current'] });
     assert.equal(sqlReads.length, 1);
+    assert.ok(sqlReads[0].sql.includes("(to_jsonb(m)->>'guardian_access') IS NOT NULL AS guardian_restricted"));
     assert.match(sqlReads[0].sql, /left join "website_builder"\."site_member_effective_group_memberships" as "g" on "g"\."member_id" = "m"\."id" and "g"\."project_id" = "m"\."project_id"/);
     assert.match(sqlReads[0].sql, /"s"\."expires_at" > CURRENT_TIMESTAMP/);
     assert.match(sqlReads[0].sql, /"s"\."revoked_at" is null/);

@@ -31,13 +31,14 @@ import { resolveFormBlocks } from '../services/form.service';
 import { resolveBookingBlockAudience } from '../services/booking-block.service';
 import { resolveShopBlocks } from '../services/shopblock.service';
 import { resolveRedirect as resolveRedirectForProject } from '../services/redirect.service';
-import { resolveMemberGate, resolvePostGate, forceNoindex } from '../services/member-access.service';
+import { guardianKind, protectGuardianRender, type GuardianRender } from './guardian';
+import { resolveMemberGate, resolvePostGate, forceNoindex, getMemberForSession, hashSessionToken } from '../services/member-access.service';
 import { readMemberToken, buildSignInRedirect } from '../middleware/memberSession';
 import { ensureLessonHook, isCoursesEnabled, withLessonHook } from '../services/lesson-hook.service';
 import { withCommunityDefaultStyle } from '../utils/community-default-style';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
-import { withMemberScript } from '../utils/member-script';
+import { guardianImports, withMemberScript } from '../utils/member-script';
 import { withModuleLook } from '../utils/module-look';
 import { withFeaturePageStyle } from '../utils/feature-page-style';
 import { markManagedReviewSection, withReviewDefaultStyle } from '../utils/review-default-style';
@@ -158,18 +159,18 @@ export async function assembleHtml(project: Project, page: Page, servingHost: st
 }
 
 /** Shared assembly after the caller has resolved a validated canonical or private candidate revision. */
-export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams): Promise<string> {
+export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams, guardian?: GuardianRender): Promise<string> {
   const db = getDb();
 
   // Fetch template snippets (if project has template)
-  const templateSnippets = project.template_id
+  const templateSnippets = !guardian && project.template_id
     ? await db('header_footer_code')
         .where({ template_id: project.template_id, is_enabled: true })
         .orderBy('order_index', 'asc')
     : [];
 
   // Fetch project snippets
-  const projectSnippets = await db('header_footer_code')
+  const projectSnippets = guardian ? [] : await db('header_footer_code')
     .where({ project_id: project.id, is_enabled: true })
     .orderBy('order_index', 'asc');
 
@@ -180,13 +181,14 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   const review = isPublicPage ? markManagedReviewSection(page.path, sections) : undefined;
   let html = renderPage(
     project.wrapper || '{{slot}}',
-    project.header || '',
-    project.footer || '',
+    guardian ? '' : project.header || '',
+    guardian ? '' : project.footer || '',
     review?.sections ?? sections,
     mergedSnippets,
     page.id,
     project.id,
-    getApiBaseUrl()
+    getApiBaseUrl(),
+    guardian
   );
 
   // Resolve {{ start_shop_block }} … {{ end_shop_block }} (live Store products)
@@ -212,14 +214,14 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   html = injectSeoMeta(html, seoData, { host: servingHost, path: page.path });
 
   // Inject integration-managed tracking scripts (Rybbit, Clarity)
-  const integrationScripts = await getIntegrationScripts(project.id, html);
+  const integrationScripts = guardian ? '' : await getIntegrationScripts(project.id, html);
   html = injectBeforeHeadClose(html, integrationScripts);
 
   // Tailwind CSS: compile for published, Play CDN for drafts
   html = await processTailwindCSS(html, page.status === 'draft');
 
   // Versioned app imports (stylesheets, scripts) are served from this origin
-  html = localizeVersionedImports(html, getApiBaseUrl());
+  if (!guardian) html = localizeVersionedImports(html, getApiBaseUrl());
 
   return review ? withReviewDefaultStyle(html, review, project.primary_color) : html;
 }
@@ -337,6 +339,7 @@ export async function assembleSinglePostHtml(
   servingHost: string,
   privateRunId?: string,
   categoryFilters?: URLSearchParams,
+  guardian?: GuardianRender,
 ): Promise<string> {
   const generated = await resolveGenerationSinglePost(project, postType.id, privateRunId);
   // A generated run's own layout wins; otherwise the site's picked page layout, then the
@@ -344,7 +347,7 @@ export async function assembleSinglePostHtml(
   const sections = generated.sections
     ?? pickSingleSections(await getPickedLayoutSections(project, postType.slug), postType.single_template).sections
     ?? DEFAULT_SINGLE_TEMPLATE;
-  return assembleResolvedSinglePostHtml(generated.project, postType, post, servingHost, sections, categoryFilters);
+  return assembleResolvedSinglePostHtml(generated.project, postType, post, servingHost, sections, categoryFilters, guardian);
 }
 
 type SinglePostData = NonNullable<Awaited<ReturnType<typeof getSinglePostData>>>;
@@ -353,16 +356,17 @@ type SinglePostData = NonNullable<Awaited<ReturnType<typeof getSinglePostData>>>
 export async function assembleResolvedSinglePostHtml(
   project: Project, postType: SinglePostData['postType'], post: SinglePostData['post'],
   servingHost: string, sections: Section[], categoryFilters?: URLSearchParams,
+  guardian?: GuardianRender,
 ): Promise<string> {
   const db = getDb();
 
-  const templateSnippets = project.template_id
+  const templateSnippets = !guardian && project.template_id
     ? await db('header_footer_code')
         .where({ template_id: project.template_id, is_enabled: true })
         .orderBy('order_index', 'asc')
     : [];
 
-  const projectSnippets = await db('header_footer_code')
+  const projectSnippets = guardian ? [] : await db('header_footer_code')
     .where({ project_id: project.id, is_enabled: true })
     .orderBy('order_index', 'asc');
 
@@ -400,13 +404,14 @@ export async function assembleResolvedSinglePostHtml(
 
   let html = renderPage(
     project.wrapper || '{{slot}}',
-    project.header || '',
-    project.footer || '',
+    guardian ? '' : project.header || '',
+    guardian ? '' : project.footer || '',
     resolvedSections,
     mergedSnippets,
     undefined,
     project.id,
-    getApiBaseUrl()
+    getApiBaseUrl(),
+    guardian
   );
 
   // Single post pages may also show live Store products
@@ -433,16 +438,21 @@ export async function assembleResolvedSinglePostHtml(
   });
 
   // Inject integration-managed tracking scripts (Rybbit, Clarity)
-  const integrationScripts = await getIntegrationScripts(project.id, html);
+  const integrationScripts = guardian ? '' : await getIntegrationScripts(project.id, html);
   html = injectBeforeHeadClose(html, integrationScripts);
 
   // Tailwind CSS: single post pages are always published content
   html = await processTailwindCSS(html, false);
 
   // Versioned app imports (stylesheets, scripts) are served from this origin
-  html = localizeVersionedImports(html, getApiBaseUrl());
+  if (!guardian) html = localizeVersionedImports(html, getApiBaseUrl());
 
   return html;
+}
+
+function isAccountUtility(req: Request): boolean {
+  return /^\/member-(?:billing|join\/[^/]+)\/?$/.test(req.path)
+    || (req.path === '/member-login' && req.query.dashboard === '1');
 }
 
 /**
@@ -456,7 +466,20 @@ async function enforceMemberGate(
 ): Promise<'open' | 'allow' | 'handled'> {
   let decision: GateDecision;
   try {
-    ({ decision } = await resolveMemberGate(project, pagePath, () => readMemberToken(req.headers.cookie)));
+    const read = () => readMemberToken(req.headers.cookie);
+    const gate = await resolveMemberGate(project, pagePath, read);
+    decision = gate.decision;
+    if (decision === 'allow' && gate.guardianRestricted) {
+      markMemberOnly(res);
+      const kind = await guardianKind(req);
+      if (!kind) decision = 'forbidden';
+      else res.locals.guardian = protectGuardianRender(res, kind);
+    }
+    // Account utilities may exist without a page rule. Never expose their adult tools to a guardian session.
+    if (decision === 'open' && project.members_enabled && isAccountUtility(req)) {
+      const token = read();
+      if (token && (await getMemberForSession(project.id, hashSessionToken(token)))?.guardianRestricted) decision = 'forbidden';
+    }
   } catch (err) {
     markMemberOnly(res);
     throw err;
@@ -492,7 +515,20 @@ function markMemberOnly(res: Response): void {
 async function enforcePostGate(
   req: Request, res: Response, project: Project, typeSlug: string, postSlug: string, pagePath: string, businessName: string | undefined
 ): Promise<{ outcome: 'open' | 'allow' | 'handled'; gatedPostIds: string[] }> {
-  const { decision, gatedPostIds } = await resolvePostGate(project, typeSlug, postSlug, () => readMemberToken(req.headers.cookie));
+  const gate = await resolvePostGate(project, typeSlug, postSlug, () => readMemberToken(req.headers.cookie))
+    .catch(error => { markMemberOnly(res); throw error; });
+  const { gatedPostIds } = gate;
+  let decision = gate.decision;
+  if (gate.guardianRestricted || res.locals.guardian) {
+    markMemberOnly(res);
+    const kind = decision === 'allow' && gate.guardianRestricted && project.courses_enabled &&
+      pagePath === '/' + typeSlug + '/' + postSlug && await guardianKind(req);
+    if (kind !== 'lesson' || !gate.access) decision = 'forbidden';
+    else {
+      res.locals.guardian = protectGuardianRender(res, kind);
+      res.locals.guardianPostId = gate.access.postId;
+    }
+  }
   if (decision === 'open' || decision === 'allow') return { outcome: decision, gatedPostIds };
 
   markMemberOnly(res);
@@ -592,12 +628,19 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   // before any redirect, missing-page response, content read or artifact fetch can escape.
   const pageGate = await enforceMemberGate(req, res, project, pagePath, businessName);
   if (pageGate === 'handled') return;
-  const isPrivatePage = pageGate === 'allow' || isMembershipUtility;
+  const application = project.member_camp_layout?.guardianApplication;
+  if (pageGate === 'open' && project.members_enabled && project.member_base_camp_enabled &&
+    application?.enabled === true && application.path === pagePath) {
+    markMemberOnly(res);
+    res.locals.guardian = protectGuardianRender(res, 'application');
+  }
+  const guardian = res.locals.guardian as GuardianRender | undefined;
+  const isPrivatePage = pageGate === 'allow' || isMembershipUtility || !!guardian;
   // Presentation only. A noindex page or a private widget alone is insufficient.
   // Decorate the response after authorization, outside shared HTML caches and previews.
   const deliver = (html: string, isPrivate: boolean, allowed = pageGate === 'allow') => {
     const output = isPrivate || !siteLive ? forceNoindex(html) : html;
-    return allowed && project.members_enabled && project.member_base_camp_enabled
+    return allowed && project.members_enabled && (project.member_base_camp_enabled || res.locals.guardian)
       ? output.replace(/<html(?=[\s>])/i, '$& data-member-page')
       : output;
   };
@@ -663,7 +706,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   }
 
   // Check for redirects before page lookup
-  const redirect = await resolveRedirectForProject(project.id, pagePath);
+  const redirect = guardian ? null : await resolveRedirectForProject(project.id, pagePath);
   if (redirect) {
     res.redirect(redirect.type, redirect.to_path);
     return;
@@ -672,7 +715,26 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   // Get the page content
   const page = await getPageToRender(project.id, pagePath);
   // Apply only to delivered HTML. The assembly helpers also serve editor previews.
-  const addMemberScript = (html: string) => withMemberScript(html, project.members_enabled, getApiBaseUrl());
+  const addMemberScript = (html: string) => {
+    const api = getApiBaseUrl();
+    const application = res.locals.guardian?.kind === 'application';
+    const content = res.locals.guardian ? guardianImports(html, api, application) : html;
+    return application ? content : withMemberScript(content, project.members_enabled, api);
+  };
+
+  // An approval for an index or specific detail must never authorize a different page, artifact or redirect.
+  if (guardian) {
+    if (page?.page_type === 'artifact' || (guardian.kind === 'lesson' ? !!page : !page)) {
+      res.status(403).type('html').send(memberForbiddenPage(businessName));
+      return;
+    }
+    if (page && ['home', 'events', 'courses', 'forms'].includes(guardian.kind)) {
+      const section = { name: 'guardian', content: '<main><section data-guardian-page="' + guardian.kind + '"></section></main>' };
+      const html = renderPage(project.wrapper || '{{slot}}', '', '', [section], [], page.id, project.id, getApiBaseUrl(), guardian);
+      res.type('html').send(deliver(addMemberScript(html), true));
+      return;
+    }
+  }
 
   // Artifact page: serve the React app with header/footer/SEO injection
   if (page && page.page_type === 'artifact') {
@@ -683,7 +745,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
 
   if (!page) {
     // Try artifact asset sub-request (e.g., /calculator/assets/index-abc.js)
-    const artifactMatch = await getArtifactPageByPrefix(project.id, pagePath);
+    const artifactMatch = guardian ? null : await getArtifactPageByPrefix(project.id, pagePath);
     if (artifactMatch && artifactMatch.page.artifact_s3_prefix) {
       const asset = await fetchArtifactAsset(
         artifactMatch.page.artifact_s3_prefix,
@@ -713,7 +775,8 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
       );
       // The gate matched by address. A cached entry that turns out to be a members-only
       // post (its address changed while the entry was live) is never served.
-      if (singlePost && postGate.outcome === 'open' && postGate.gatedPostIds.includes(singlePost.post.id)) {
+      if (singlePost && ((postGate.outcome === 'open' && postGate.gatedPostIds.includes(singlePost.post.id)) ||
+        (res.locals.guardian && res.locals.guardianPostId !== singlePost.post.id))) {
         markMemberOnly(res);
         res.status(404).type('html').send(pageNotFoundPage(businessName));
         return;
@@ -728,7 +791,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
           project,
           singlePost.postType,
           lessonHook ? withLessonHook(singlePost.post) : singlePost.post,
-          servingHost, undefined, categoryFilters
+          servingHost, undefined, categoryFilters, res.locals.guardian
         );
         const html = addMemberScript(lessonHook ? withCoursesDefaultStyle(ensureLessonHook(rendered, singlePost.post.id)) : rendered);
         if (readiness) {
@@ -765,7 +828,9 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   }
 
   const readiness = await generationPublishedReadinessMarker(project, page);
-  const assembled = await assembleHtml(project, page, servingHost, true, categoryFilters);
+  const assembled = guardian
+    ? await assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost, false, undefined, guardian)
+    : await assembleHtml(project, page, servingHost, true, categoryFilters);
   // The member home and courses pages carry courses hooks: give them the default course style.
   const withCourses = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
   // The sign-in and application pages carry the members section: give them the default members style.
