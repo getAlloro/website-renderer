@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { withMemberScript } = require('../dist/utils/member-script');
+const { withMemberFrame, withMemberScript } = require('../dist/utils/member-script');
 
 const base = 'https://app.example.test/';
 const src = base + 'api/imports/alloro-members-v1.js';
@@ -15,6 +15,17 @@ test('native sign-in and ordinary headers on enabled sites get a single deferred
     assert.equal(withMemberScript(live, true, base), live);
     assert.equal(withMemberScript(content, true, base), content + script);
   }
+});
+
+test('initial private loading styles precede public chrome and expire independently of the runtime', () => {
+  const html = page('<header>Public</header>' + script);
+  const result = withMemberFrame(html);
+  assert.match(result, /<html data-member-page><head><style data-member-loading>/);
+  assert.match(result, /scripting:enabled/);
+  assert.match(result, /data-camp-pending/);
+  assert.match(result, /member-wait 0s 8s backwards/);
+  assert.equal(withMemberFrame(html.replace('<html>', '<html data-alloro-preview>')), html.replace('<html>', '<html data-alloro-preview>'));
+  assert.doesNotMatch(withMemberFrame(page('No runtime')), /data-member-loading/);
 });
 
 test('honors already wired native scripts including legacy versioned and local imports', () => {
@@ -79,9 +90,11 @@ test('real page route follows the site switch, without changing preview assembly
   assert.doesNotMatch(await render(), /data-member-page/, 'a private block on a public page is not a private page');
   decision = 'allow';
   assert.match(await render(), /<html data-member-page/);
+  assert.match(await render(), /data-member-loading/);
   assert.doesNotMatch(await assembleHtml(project, entry, 'one.sites.getalloro.com'), /data-member-page/);
   project.member_base_camp_enabled = false;
   assert.doesNotMatch(await render(), /data-member-page/);
+  assert.doesNotMatch(await render(), /data-member-loading/);
   project.members_enabled = false;
   assert.equal((await render()).includes(script), false);
 });

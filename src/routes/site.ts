@@ -38,7 +38,7 @@ import { ensureLessonHook, isCoursesEnabled, withLessonHook } from '../services/
 import { withCommunityDefaultStyle } from '../utils/community-default-style';
 import { withCoursesDefaultStyle } from '../utils/courses-default-style';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
-import { guardianImports, withMemberScript } from '../utils/member-script';
+import { guardianImports, withMemberFrame, withMemberScript } from '../utils/member-script';
 import { withModuleLook } from '../utils/module-look';
 import { withFeaturePageStyle } from '../utils/feature-page-style';
 import { markManagedReviewSection, withReviewDefaultStyle } from '../utils/review-default-style';
@@ -641,7 +641,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   const deliver = (html: string, isPrivate: boolean, allowed = pageGate === 'allow') => {
     const output = isPrivate || !siteLive ? forceNoindex(html) : html;
     return allowed && project.members_enabled && (project.member_base_camp_enabled || res.locals.guardian)
-      ? output.replace(/<html(?=[\s>])/i, '$& data-member-page')
+      ? withMemberFrame(output)
       : output;
   };
 
