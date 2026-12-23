@@ -106,7 +106,7 @@ function noStore(_req: Request, res: Response, next: NextFunction): void {
 }
 
 // Everything under /_members/community, as the router sees it under /_members.
-const COMMUNITY_SUBPATH = /^\/community(?:\/|$)/i;
+const COMMUNITY_SUBPATH = /^\/(?:community|camp)(?:\/|$)/i;
 
 /**
  * Every answer about the community is private to one member, never cached and never indexed: the
@@ -448,7 +448,7 @@ membersRouter.delete('/_members/lessons/:postId/done', async (req: Request, res:
 // Boards, topics and replies
 // ---------------------------------------------------------------------------
 
-type CommunityCall = Extract<UpstreamCall['path'], `/community/${string}`>;
+type CommunityCall = Extract<UpstreamCall['path'], `/community/${string}` | '/camp/feed' | '/camp/reaction'>;
 
 // Raw caps before the app cleans and measures the text. Must match RAW_TEXT_CAP in the app's
 // validation/siteMembersPublic.schemas.ts (twice the 4,000-character post limit).
@@ -464,7 +464,7 @@ const COMMUNITY_REASON_SHAPE = /^[a-z_]{1,24}$/;
  * signed in or not (`communityPrivate`). The app is asked every time, so a site with boards off answers
  * 404 here as the app does.
  */
-async function forwardCommunityCall(req: Request, res: Response, path: CommunityCall, body: Record<string, string> = {}): Promise<void> {
+async function forwardCommunityCall(req: Request, res: Response, path: CommunityCall, body: Record<string, string | boolean | number> = {}): Promise<void> {
   const ctx = context(req, res);
   if (!ctx) return;
   const result = await callApp({ method: 'POST', path, ...ctx, token: readMemberToken(req.headers.cookie), body });
@@ -513,6 +513,29 @@ membersRouter.get('/_members/community/topics/:topicId', async (req: Request, re
     return;
   }
   await forwardCommunityCall(req, res, '/community/topic', { topicId, ...pageOf(req) });
+});
+
+membersRouter.post('/_members/camp/feed', async (req: Request, res: Response) => {
+  const { boardId, topicId, page } = req.body ?? {};
+  const body: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries({ boardId, topicId })) {
+    if (value === undefined) continue;
+    const id = typeof value === 'string' && postId(value);
+    if (!id) return communityRefusal(res, 400);
+    body[key] = id;
+  }
+  if (page !== undefined) {
+    if (!Number.isInteger(page) || !COMMUNITY_PAGE_SHAPE.test(String(page))) return communityRefusal(res, 400);
+    body.page = page;
+  }
+  await forwardCommunityCall(req, res, '/camp/feed', body);
+});
+
+membersRouter.post('/_members/camp/reaction', async (req: Request, res: Response) => {
+  const { postId: raw, active } = req.body ?? {};
+  const id = typeof raw === 'string' && postId(raw);
+  if (!id || typeof active !== 'boolean') return communityRefusal(res, 400);
+  await forwardCommunityCall(req, res, '/camp/reaction', { postId: id, active });
 });
 
 membersRouter.post('/_members/community/profile', async (req: Request, res: Response) => {

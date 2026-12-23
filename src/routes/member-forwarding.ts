@@ -60,7 +60,7 @@ export interface UpstreamCall {
     | '/home' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
     | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
-    | '/community/posts/report'
+    | '/community/posts/report' | '/camp/feed' | '/camp/reaction'
     | '/forms/submit'
     | '/agreements' | '/agreements/open' | '/agreements/sign'
     | MemberDoorPath | MembershipDoorPath | WorkspaceJsonPath | ProfileJsonPath;
