@@ -16,6 +16,30 @@ function hasMemberScript(html: string): boolean {
   return false;
 }
 
+// Cover only the authorized document while the portal, account and optional Home load.
+// Backwards fill expires without JS. If an import fails the original page remains usable.
+const PENDING = 'html[data-member-page]:not(:has(.am-portal[data-base-camp]:not([data-camp-pending])))';
+const MEMBER_LOADING = `<style data-member-loading>
+@media screen and (scripting:enabled){
+ @keyframes member-wait{from,to{visibility:hidden}}
+ @keyframes member-status{from,to{visibility:visible}}
+ ${PENDING} body{animation:member-wait 0s 8s backwards}
+ ${PENDING}::before{
+  content:"Loading…";position:fixed;inset:0;display:grid;place-items:center;
+  background:var(--color-paper,#fafaf8);color:var(--color-ink,#253744);
+  font:500 1rem/1.5 var(--font-body,system-ui,sans-serif);pointer-events:none;
+  visibility:hidden;animation:member-status 0s 8s backwards
+ }
+}
+</style>`;
+
+/** Apply after the server access decision and outside all shared HTML caches. */
+export function withMemberFrame(html: string): string {
+  if (PREVIEW.test(html)) return html;
+  const marked = html.replace(/<html(?=[\s>])/i, '$& data-member-page');
+  return hasMemberScript(html) ? marked.replace(/<head(?:\s[^>]*)?>/i, '$&' + MEMBER_LOADING) : marked;
+}
+
 const GUARDIAN_IMPORT = /^\/api\/imports\/alloro-(?:members-v1|member-(?:portal|application|guardian|base-camp)-v1|events-v2)\.js(?:\/v\/[1-9]\d{0,8})?$/;
 
 /** Private pages load only native member scripts from the configured app origin.
