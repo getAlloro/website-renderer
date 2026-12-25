@@ -11,6 +11,7 @@ import { apiRouter } from './routes/api';
 import { extractSubdomain } from './middleware/subdomain';
 import { securityHeaders } from './middleware/securityHeaders';
 import { responseCompression } from './middleware/responseCompression';
+import { sharedCookieCleanup } from './middleware/sharedCookieCleanup';
 import { importsRouter } from './routes/imports';
 import { membersRouter } from './routes/members';
 import { getDb } from './lib/db';
@@ -29,6 +30,9 @@ if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) throw new Error('Invali
 // Do not advertise the server framework; send the baseline security headers on every response.
 app.disable('x-powered-by');
 app.use(securityHeaders);
+
+// Clear a cookie the sites do not use, before any route can answer.
+app.use(sharedCookieCleanup);
 
 // Brotli/gzip every compressible body for clients that accept it (see the middleware).
 app.use(responseCompression);
