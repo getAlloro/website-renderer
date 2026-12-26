@@ -1,3 +1,4 @@
+import { isFirstScreenLoadingEnabled, firstBackgroundUrl, prioritizeFirstImage, lazyLoadImages, injectHeroPreload } from './firstScreenLoading';
 import type { Section, SeoData } from '../types';
 import { schemaForServing } from './schemaServing';
 import { withAlloroCredit } from './alloro-credit';
@@ -381,11 +382,16 @@ export function renderPage(
   const visibleSections = sections.filter(
     (s) => !isHiddenElement(s.content)
   );
-  const mainContent = visibleSections
-    .map((s) => stripFormArtifacts(stripHiddenElements(s.content)))
-    .join('\n');
+  const firstScreen = isFirstScreenLoadingEnabled();
+  const sectionHtml = visibleSections.map((s) => stripFormArtifacts(stripHiddenElements(s.content)));
+  const heroUrl = firstScreen && sectionHtml.length ? firstBackgroundUrl(sectionHtml[0]) : null;
+  const mainContent = (firstScreen
+    ? sectionHtml.map((html, i) => (i === 0 ? prioritizeFirstImage(html) : lazyLoadImages(html)))
+    : sectionHtml
+  ).join('\n');
   const cleanHeader = stripFormArtifacts(stripHiddenElements(header));
-  const cleanFooter = stripFormArtifacts(stripHiddenElements(footer));
+  const strippedFooter = stripFormArtifacts(stripHiddenElements(footer));
+  const cleanFooter = firstScreen ? lazyLoadImages(strippedFooter) : strippedFooter;
   const pageContent = [
     cleanHeader,
     guardian && !/<main[\s>]/i.test(wrapper) && !/<main[\s>]/i.test(mainContent)
@@ -429,6 +435,8 @@ export function renderPage(
     const formScript = buildFormScript(projectId, apiBaseUrl, guardian?.formNonce);
     finalHtml = finalHtml.replace(/<\/body>/i, (m) => `${formScript}\n${m}`);
   }
+
+  finalHtml = injectHeroPreload(finalHtml, heroUrl);
 
   return finalHtml;
 }
@@ -493,7 +501,7 @@ function escapeAttr(str: string): string {
  * back to the identical JSON. U+2028/U+2029 are escaped for parsers that treat
  * them as line breaks.
  */
-function serializeJsonLd(schema: unknown): string {
+export function serializeJsonLd(schema: unknown): string {
   return JSON.stringify(schema)
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')

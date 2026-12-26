@@ -21,7 +21,9 @@ import { recordPageMiss } from '../services/page-miss.service';
 import { memberForbiddenPage } from '../templates/member-forbidden';
 import { successPage } from '../templates/success-page';
 import { thankYouPage } from '../templates/thank-you-section';
-import { renderPage, normalizeSections, injectSeoMeta } from '../utils/renderer';
+import { renderPage, normalizeSections, injectSeoMeta, serializeJsonLd } from '../utils/renderer';
+import { applyContactBasics, applyBusinessSchema, isBusinessSchemaEnabled } from '../utils/contactBasics';
+import { loadContactBasicsFacts } from '../services/contactBasics.service';
 import { resolvePostBlocks } from '../services/postblock.service';
 import { resolveGenerationRender, resolveGenerationSinglePost, generationPublishedReadinessMarker, generationPostReadinessMarker } from '../services/generation-render.service';
 import { GENERATION_READY_HEADER } from '../utils/generation-readiness';
@@ -212,6 +214,26 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   // present, even when seo_data is null or carries junk values.
   const seoData = page.seo_data as SeoData | null;
   html = injectSeoMeta(html, seoData, { host: servingHost, path: page.path });
+
+  // Contact basics: LocalBusiness data on the home page and a call / contact
+  // bar, only while the website's own switch is on (absent column = off).
+  // An optional extra: any error here leaves the page exactly as it was.
+  // Never on a restricted private page, which carries no public extras.
+  try {
+    if (guardian) {
+      // Nothing to add.
+    } else if (project.contact_basics_enabled === true) {
+      const facts = await loadContactBasicsFacts(project, seoData?.schema_json);
+      html = applyContactBasics(html, facts, { path: page.path, schemaJson: seoData?.schema_json }, servingHost, serializeJsonLd);
+    } else if (page.path === '/' && isBusinessSchemaEnabled()) {
+      // Business schema only, on every site: read by search engines, never shown
+      // to a visitor, so it needs no owner's okay. Off unless the env says "true".
+      const facts = await loadContactBasicsFacts(project, seoData?.schema_json);
+      html = applyBusinessSchema(html, facts, { path: page.path, schemaJson: seoData?.schema_json }, servingHost, serializeJsonLd);
+    }
+  } catch (error) {
+    console.error('[contact-basics] skipped for this page:', error);
+  }
 
   // Inject integration-managed tracking scripts (Rybbit, Clarity)
   const integrationScripts = guardian ? '' : await getIntegrationScripts(project.id, html);

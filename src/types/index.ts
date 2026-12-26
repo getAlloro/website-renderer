@@ -61,6 +61,10 @@ export interface Project {
   member_camp_layout?: { guardianApplication?: { enabled?: boolean; path?: string } } | null;
   /** The per-site courses switch (needs members on). Absent until the app-side migration has run; absent means off. */
   courses_enabled?: boolean | null;
+  /** The per-site contact-basics switch. Absent until the app-side migration has run; absent means off. */
+  contact_basics_enabled?: boolean | null;
+  /** The website's own business facts; only `business` is read here. */
+  project_identity?: Record<string, unknown> | null;
   created_at: Date;
   updated_at: Date;
 }
