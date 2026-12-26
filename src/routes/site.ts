@@ -218,8 +218,11 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   // Contact basics: LocalBusiness data on the home page and a call / contact
   // bar, only while the website's own switch is on (absent column = off).
   // An optional extra: any error here leaves the page exactly as it was.
+  // Never on a restricted private page, which carries no public extras.
   try {
-    if (project.contact_basics_enabled === true) {
+    if (guardian) {
+      // Nothing to add.
+    } else if (project.contact_basics_enabled === true) {
       const facts = await loadContactBasicsFacts(project, seoData?.schema_json);
       html = applyContactBasics(html, facts, { path: page.path, schemaJson: seoData?.schema_json }, servingHost, serializeJsonLd);
     } else if (page.path === '/' && isBusinessSchemaEnabled()) {
