@@ -156,12 +156,12 @@ async function getIntegrationScripts(projectId: string, html: string): Promise<s
   }
 }
 
-export async function assembleHtml(project: Project, page: Page, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams): Promise<string> {
-  return assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost, isPublicPage, categoryFilters);
+export async function assembleHtml(project: Project, page: Page, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams, onCanonicalDomain = false): Promise<string> {
+  return assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost, isPublicPage, categoryFilters, undefined, onCanonicalDomain);
 }
 
 /** Shared assembly after the caller has resolved a validated canonical or private candidate revision. */
-export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams, guardian?: GuardianRender): Promise<string> {
+export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'id' | 'path' | 'sections' | 'status' | 'seo_data'>, servingHost: string, isPublicPage = false, categoryFilters?: URLSearchParams, guardian?: GuardianRender, onCanonicalDomain = false): Promise<string> {
   const db = getDb();
 
   // Fetch template snippets (if project has template)
@@ -206,7 +206,8 @@ export async function assembleResolvedHtml(project: Project, page: Pick<Page, 'i
   html = await resolveMenus(html, project, project.template_id || undefined);
 
   // Resolve {{ form_block id='uuid' }} shortcodes (published form markup)
-  html = await resolveFormBlocks(html, project.id);
+  const publicPath = isPublicPage && onCanonicalDomain && page.status === 'published' ? page.path : undefined;
+  html = await resolveFormBlocks(html, project.id, publicPath);
   html = await resolveBookingBlockAudience(html, project);
 
   // Inject page-level SEO meta tags (replaces or adds to wrapper).
@@ -852,7 +853,7 @@ async function renderSiteRequest(req: Request, res: Response): Promise<void> {
   const readiness = await generationPublishedReadinessMarker(project, page);
   const assembled = guardian
     ? await assembleResolvedHtml(await resolveGenerationRender(project, page), page, servingHost, false, undefined, guardian)
-    : await assembleHtml(project, page, servingHost, true, categoryFilters);
+    : await assembleHtml(project, page, servingHost, true, categoryFilters, !isPrivatePage && customDomain === servingHost);
   // The member home and courses pages carry courses hooks: give them the default course style.
   const withCourses = isCoursesEnabled(project) ? withCoursesDefaultStyle(assembled) : assembled;
   // The sign-in and application pages carry the members section: give them the default members style.

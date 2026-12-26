@@ -17,6 +17,7 @@ const originals = {
 };
 const rows = {};
 const artifactReads = [];
+const formCache = new Map();
 const PROJECT_ID = 'synthetic-project';
 const HOSTS = ['practice.test', 'practice.sites.getalloro.com', 'practice.sites.localhost'];
 const DRAFT_MARKER = 'UNAPPROVED_DRAFT_CONTENT';
@@ -32,6 +33,23 @@ function query(table) {
   assert.ok(Object.hasOwn(rows, name), `Unexpected query table: ${table}`);
   let result = rows[name];
   const chain = {
+    join: (table, versionId, publishedVersionId) => {
+      assert.equal(name, 'forms');
+      assert.deepEqual([table, versionId, publishedVersionId], ['form_versions as v', 'v.id', 'f.published_version_id']);
+      result = result.flatMap((form) => {
+        const version = rows.form_versions.find((row) => row.id === form.published_version_id);
+        if (!version) return [];
+        return [{
+          'f.id': form.id,
+          'f.project_id': form.project_id,
+          'f.status': form.status,
+          id: form.id,
+          rendered_html: version.rendered_html,
+          send_access: form.send_access,
+        }];
+      });
+      return chain;
+    },
     where: (column, value) => {
       if (typeof column === 'function') {
         const conditions = [];
@@ -68,7 +86,12 @@ function query(table) {
 query.raw = () => '1';
 
 database.getDb = () => query;
-redis.getRedis = () => ({ get: async () => null, set: async () => undefined });
+redis.getRedis = () => ({
+  get: async (key) => formCache.get(key) ?? null,
+  set: async (key, value) => {
+    if (key.startsWith('form:')) formCache.set(key, value);
+  },
+});
 artifacts.fetchArtifactIndexHtml = async (prefix) => {
   artifactReads.push({ prefix, path: 'index.html' });
   return `<html><head></head><body>${prefix}</body></html>`;
@@ -113,6 +136,9 @@ beforeEach(() => {
   rows.redirects = [];
   // The members-only gate asks once per site whether any path is gated; these sites have none.
   rows.site_page_access = [];
+  rows.forms = [];
+  rows.form_versions = [];
+  formCache.clear();
   artifactReads.length = 0;
 });
 
@@ -167,6 +193,97 @@ test('page selection requires a published version of the exact project and path'
   const published = page('/private', 'published');
   rows.pages.push(published);
   assert.equal(await pages.getPageToRender(PROJECT_ID, '/private'), published);
+});
+
+const { projectId: LINKED_PROJECT, formId: LINKED_FORM, linkText: LINK_TEXT, link: NOTE_LINK, note: NOTE_TEXT } =
+  require('../dist/services/form-note-link.service.js').LINKED_FORM_NOTE;
+const CANONICAL_HOST = 'www.practice.test';
+const FORM_TOKEN = `{{ form_block id='${LINKED_FORM}' }}`;
+const FORM_CACHE_KEY = `form:${LINKED_PROJECT}:${LINKED_FORM}:cv0`;
+
+function formMarkup(version, note = NOTE_TEXT, formId = LINKED_FORM) {
+  return `<div class="alloro-form-block" data-form-block="${LINKED_FORM}"><form data-form-submit data-form-name="Contact form" data-form-id="${formId}" data-form-version-id="fixture-v${version}" data-form-version="${version}" data-form-type="contact"><label>City <input name="city"></label><p class="form-note m-0">${note}</p><button type="submit">Send</button></form></div>`;
+}
+
+function setLinkedNoteFixture(projectId = LINKED_PROJECT) {
+  Object.assign(rows.projects[0], {
+    id: projectId,
+    custom_domain: 'practice.test',
+    custom_domain_alt: CANONICAL_HOST,
+    generated_hostname: 'fixture-practice',
+  });
+  rows.pages = ['/', '/contact', '/about', '/service-areas/test'].map((path) => page(path, 'published', {
+    project_id: projectId,
+    sections: [{ name: 'content', content: FORM_TOKEN }],
+  }));
+  rows.forms = [{
+    id: LINKED_FORM, project_id: projectId, status: 'active',
+    published_version_id: 'fixture-v3', send_access: 'everyone',
+  }];
+  rows.form_versions = [{ id: 'fixture-v3', rendered_html: formMarkup(3) }];
+}
+
+function assertForm(response, expectedMarkup) {
+  assert.equal(response.status, 200);
+  assert.ok(response.body.includes(expectedMarkup), 'the rendered form matches the expected bytes');
+}
+
+test('only the linked page on the canonical domain links the form note, across shared cache reads and republishing', async () => {
+  setLinkedNoteFixture();
+  const original = formMarkup(3);
+  assertForm(await request(CANONICAL_HOST, '/'), original);
+  assert.equal(formCache.get(FORM_CACHE_KEY), original);
+
+  const contact = await request(CANONICAL_HOST, '/contact?source=fixture');
+  assertForm(contact, original.replace(LINK_TEXT, NOTE_LINK));
+  assert.equal(contact.body.split(NOTE_LINK).length, 2);
+  assert.equal(formCache.get(FORM_CACHE_KEY), original);
+  for (const path of ['/', '/about', '/service-areas/test']) {
+    const sharedPage = await request(CANONICAL_HOST, path);
+    assertForm(sharedPage, original);
+    assert.ok(!sharedPage.body.includes(NOTE_LINK));
+  }
+  assertForm(await request('fixture-practice.sites.getalloro.com', '/contact'), original);
+  assert.equal(formCache.get(FORM_CACHE_KEY), original);
+  assert.equal(rows.form_versions[0].rendered_html, original);
+
+  const republished = formMarkup(4);
+  rows.form_versions.push({ id: 'fixture-v4', rendered_html: republished });
+  rows.forms[0].published_version_id = 'fixture-v4';
+  // Simulate the normal form cache TTL elapsing, then let /contact fill it first.
+  assert.ok(formCache.delete(FORM_CACHE_KEY));
+  const freshContact = await request(CANONICAL_HOST, '/contact');
+  assertForm(freshContact, republished.replace(LINK_TEXT, NOTE_LINK));
+  assert.equal(formCache.get(FORM_CACHE_KEY), republished);
+  assertForm(await request(CANONICAL_HOST, '/'), republished);
+  assert.equal(formCache.get(FORM_CACHE_KEY), republished);
+  assert.deepEqual(rows.form_versions.map((version) => version.rendered_html), [original, republished]);
+});
+
+test('the linked page keeps the form as published when the note, form or placement differs', async () => {
+  setLinkedNoteFixture();
+  const original = formMarkup(3);
+  const cases = [
+    formMarkup(3, 'No matching privacy text.'),
+    formMarkup(3, 'New introductory sentence. See privacy information or contact us with questions.'),
+    formMarkup(3, `${LINK_TEXT}. ${LINK_TEXT}.`),
+    formMarkup(3, `<strong>${LINK_TEXT}</strong>`),
+    original.replace('</form>', '<p class="form-note m-0">Second note.</p></form>'),
+    formMarkup(3, NOTE_TEXT, 'different-form-id'),
+  ];
+  for (const markup of cases) {
+    rows.form_versions[0].rendered_html = markup;
+    formCache.clear();
+    assertForm(await request(CANONICAL_HOST, '/contact'), markup);
+    assert.equal(formCache.get(FORM_CACHE_KEY), markup);
+  }
+  rows.form_versions[0].rendered_html = original;
+  formCache.clear();
+  rows.pages.find((candidate) => candidate.path === '/contact').sections[0].content = FORM_TOKEN + FORM_TOKEN;
+  assertForm(await request(CANONICAL_HOST, '/contact'), original + original);
+
+  setLinkedNoteFixture('different-project');
+  assertForm(await request(CANONICAL_HOST, '/contact'), original);
 });
 
 test('the public route adds the review default only for the resolved managed /review page', async () => {
