@@ -107,7 +107,7 @@ function noStore(_req: Request, res: Response, next: NextFunction): void {
 }
 
 // Private community, camp and guardian paths, as the router sees them under /_members.
-const COMMUNITY_SUBPATH = /^\/(?:community|camp|guardian)(?:\/|$)/i;
+const COMMUNITY_SUBPATH = /^\/(?:community|camp|guardian|builder)(?:\/|$)/i;
 
 /**
  * Every answer about the community is private to one member, never cached and never indexed: the
@@ -134,6 +134,7 @@ function isWrite(req: Request): boolean {
 
 // The three POST routes that carry a member's post. Only these get the larger body cap.
 const COMMUNITY_LARGE_BODY_SUBPATHS = [
+  /^\/builder\/?$/i,
   /^\/community\/boards\/[^/]+\/topics\/?$/i,
   /^\/community\/topics\/[^/]+\/replies\/?$/i,
   COMMUNITY_POST_SUBPATH,
@@ -346,7 +347,7 @@ membersRouter.get(`${FILES_PATH}:id`, async (req: Request, res: Response) => {
 const COURSE_SLUG_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COURSE_SLUG_MAX_LENGTH = 120;
 
-type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo' | '/home' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'>;
+type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo' | '/home' | '/builder' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'>;
 
 function notFound(res: Response): void {
   fail(res, 404, 'NOT_FOUND', 'Not found.');
@@ -357,7 +358,7 @@ function notFound(res: Response): void {
  * through. The app is asked signed in or not, so a site with courses off answers 404 here
  * exactly as the app does.
  */
-async function forwardCourseCall(req: Request, res: Response, path: CourseCall, body: Record<string, string | number> = {}): Promise<void> {
+async function forwardCourseCall(req: Request, res: Response, path: CourseCall, body: Record<string, string | number | Record<string, unknown>> = {}): Promise<void> {
   res.set('Cache-Control', 'private, no-store').vary('Cookie');
   const ctx = context(req, res);
   if (!ctx) return;
@@ -385,6 +386,17 @@ function postId(raw: string): string | null {
 membersRouter.get('/_members/home', async (req: Request, res: Response) => {
   res.set('X-Robots-Tag', 'noindex, nofollow');
   await forwardCourseCall(req, res, '/home');
+});
+
+// The member and site always come from the session and forwarded host.
+membersRouter.post('/_members/builder', async (req: Request, res: Response) => {
+  const { action, revision, payload } = req.body ?? {};
+  if (typeof action !== 'string' || (revision !== undefined && !Number.isSafeInteger(revision)) ||
+      (payload !== undefined && (!payload || typeof payload !== 'object' || Array.isArray(payload)))) {
+    fail(res, 400, 'INVALID_INPUT', 'Check the submitted fields.');
+    return;
+  }
+  await forwardCourseCall(req, res, '/builder', { action, revision, payload });
 });
 
 // Private dashboard tools. The session and site come only from the renderer context.
