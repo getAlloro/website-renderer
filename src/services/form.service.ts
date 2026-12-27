@@ -21,6 +21,7 @@ import { getDb } from '../lib/db';
 import { getRedis } from '../lib/redis';
 import { siteCacheKey } from '../lib/cacheVersion';
 import { FORM_MEMBERS_ONLY_ATTRIBUTE } from '../lib/formMembersOnly';
+import { linkFormNote } from './form-note-link.service';
 import {
   FORM_BLOCK_SHORTCODE_REGEX,
   parseFormBlockShortcodes,
@@ -121,9 +122,10 @@ function stripFormBlocks(html: string): string {
 }
 
 /**
- * Resolve all {{ form_block }} shortcodes in the given HTML.
+ * Resolve all {{ form_block }} shortcodes in the given HTML. `publicPath` is set
+ * only for a published public page served on the site's own canonical domain.
  */
-export async function resolveFormBlocks(html: string, projectId: string): Promise<string> {
+export async function resolveFormBlocks(html: string, projectId: string, publicPath?: string): Promise<string> {
   if (!hasFormBlockShortcodes(html)) {
     return html;
   }
@@ -181,6 +183,10 @@ export async function resolveFormBlocks(html: string, projectId: string): Promis
     for (const [id, value] of fresh) markup.set(id, value);
   }
 
+  const pageForm = linkFormNote(html, projectId, publicPath, markup);
   // Function replacement, so $$, $& and $' in the markup stay literal.
-  return html.replace(FORM_BLOCK_SHORTCODE_REGEX, (_match, id: string) => markup.get(id.toLowerCase()) ?? '');
+  return html.replace(FORM_BLOCK_SHORTCODE_REGEX, (_match, id: string) => {
+    const formId = id.toLowerCase();
+    return pageForm?.id === formId ? pageForm.html : markup.get(formId) ?? '';
+  });
 }
