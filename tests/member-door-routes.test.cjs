@@ -150,6 +150,40 @@ test('typed nested event and booking input validation prevents upstream amplific
   assert.equal(calls.length, 0);
 });
 
+test('a "choose several" answer (a list of picks) forwards unchanged on reserve, checkout and waitlist', async () => {
+  // Mirrors the app's eventAnswers.schemas.ts pickedAnswer: 0 to 12 picks, each at most 120 characters.
+  const picks = ['Vegan', 'Gluten free', 'x'.repeat(120)];
+  const answers = { diet: picks, none: [], note: 'Typed text', ...Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`q${i}`, 'x'])) };
+  const full = { long: Array.from({ length: 12 }, (_, i) => `Pick ${i + 1}`) };
+  for (const [action, base] of [['reserve', signup], ['checkout', signup], ['waitlist', { ticketTypeId: UUID, quantity: 1, formToken: 'token' }]]) {
+    for (const sent of [answers, full]) {
+      calls.length = 0;
+      const res = await request('POST', `/_members/events/workshop/${action}`, { ...base, answers: sent });
+      assert.equal(res.status, 200); privateAnswer(res); assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].body.answers, sent);
+    }
+  }
+});
+
+test('a list answer past the app bounds is refused without an app call', async () => {
+  const bad = [
+    Array.from({ length: 13 }, (_, i) => `Pick ${i}`),
+    ['x'.repeat(121)],
+    ['Vegan', 42],
+    ['Vegan', null],
+    ['Vegan', ['nested']],
+    { pick: 'Vegan' },
+  ];
+  for (const action of ['reserve', 'checkout', 'waitlist']) {
+    const base = action === 'waitlist' ? { ticketTypeId: UUID, quantity: 1, formToken: 'token' } : signup;
+    for (const value of bad) {
+      const res = await request('POST', `/_members/events/workshop/${action}`, { ...base, answers: { diet: value } });
+      assert.equal(res.status, 400); privateAnswer(res);
+    }
+  }
+  assert.equal(calls.length, 0);
+});
+
 test('app status/envelope and numeric Retry-After pass through without a public fallback', async () => {
   for (const status of [200, 401, 403, 404, 429, 503]) {
     answer = { status, body: status === 200 ? { success: true, data: [], error: null } : { success: false, data: null, error: { code: 'REFUSED', message: 'Private refusal' } }, headers: { 'retry-after': '17' } };
