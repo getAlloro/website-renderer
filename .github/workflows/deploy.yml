@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: website-renderer-production
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -15,45 +19,30 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22.23.1'
 
-      # Inject .env file from GitHub Secrets
-      - name: Create .env file
-        run: |
-          echo "${{ secrets.ENV_FILE }}" > .env
-
-      # Install dependencies
       - name: Install dependencies
         run: npm ci
 
-      # Build app
       - name: Build app
         run: npm run build
 
-      # Prepare deployment bundle
-      - name: Prepare deploy bundle
+      - name: Prepare deployment bundle
+        env:
+          RENDERER_ENV: ${{ secrets.ENV_FILE }}
+          TARGET_DIR: ${{ secrets.TARGET_DIR }}
         run: |
-          mkdir -p bundle
+          test -n "$RENDERER_ENV"
+          test -n "$TARGET_DIR"
+          mkdir bundle
           cp -r dist bundle/
-          cp -r public bundle/ 2>/dev/null || true
-          cp package*.json bundle/
-          cp ecosystem.config.js bundle/
-          cp .env bundle/
+          if test -d public; then cp -r public bundle/; fi
+          cp package*.json ecosystem.config.js ops/deploy-renderer.sh bundle/
+          curl --fail --silent --show-error --retry 2 https://registry.npmjs.org/node-linux-arm64/-/node-linux-arm64-22.23.1.tgz -o bundle/node-arm64.tgz
+          umask 077
+          printf '%s\n' "$RENDERER_ENV" > bundle/renderer.env
 
-      # Clean EC2 target directory
-      - name: Clean remote target dir
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          port: ${{ secrets.EC2_PORT }}
-          key: ${{ secrets.EC2_KEY }}
-          script: |
-            rm -rf ${{ secrets.TARGET_DIR }}/*
-            mkdir -p ${{ secrets.TARGET_DIR }}
-
-      # Upload bundle to EC2
-      - name: Upload bundle to EC2
+      - name: Upload isolated release
         uses: appleboy/scp-action@v0.1.5
         with:
           host: ${{ secrets.EC2_HOST }}
@@ -61,11 +50,10 @@ jobs:
           port: ${{ secrets.EC2_PORT }}
           key: ${{ secrets.EC2_KEY }}
           source: "bundle/**"
-          target: ${{ secrets.TARGET_DIR }}
+          target: ${{ secrets.TARGET_DIR }}/.releases/${{ github.run_id }}-${{ github.run_attempt }}
           strip_components: 1
 
-      # Restart Node app with PM2
-      - name: Start/Reload PM2
+      - name: Verify release and switch only the renderer
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.EC2_HOST }}
@@ -73,12 +61,6 @@ jobs:
           port: ${{ secrets.EC2_PORT }}
           key: ${{ secrets.EC2_KEY }}
           script: |
-            export NVM_DIR="$HOME/.nvm"
-            [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-            [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
-            nvm use node
-            cd ${{ secrets.TARGET_DIR }}
-            npm install --production
-            pm2 delete website-builder 2>/dev/null || true
-            pm2 start ecosystem.config.js
-            pm2 save
+            set -e
+            cd "${{ secrets.TARGET_DIR }}/.releases/${{ github.run_id }}-${{ github.run_attempt }}"
+            bash deploy-renderer.sh

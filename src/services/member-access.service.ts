@@ -196,14 +196,32 @@ export async function getPageAccess(projectId: string, path: string): Promise<Me
  * One read-only query. Null when the session is unknown, revoked, expired, belongs to
  * another site, or the member is not active.
  */
-export async function getMemberForSession(projectId: string, tokenSha256Hex: string): Promise<MemberSession | null> {
+export async function getMemberForSession(
+  projectId: string, tokenSha256Hex: string,
+  app?: { id: string; generation: number; organizationId: number },
+): Promise<MemberSession | null> {
   if (!/^[0-9a-f]{64}$/.test(tokenSha256Hex)) return null;
 
   return withMissingTablesAs<MemberSession | null>(null, async () => {
     const db = getDb();
     const rows: Array<{ member_id: string; group_id: string | null; guardian_restricted: boolean }> = await db(`${SESSIONS_TABLE} as s`)
       .join(`${MEMBERS_TABLE} as m`, function () {
-        this.on('m.id', '=', 's.member_id').andOn('m.project_id', '=', 's.project_id');
+        this.on('m.id', '=', 's.member_id').andOn('m.project_id', '=', 's.project_id')
+          .andOn('m.organization_id', '=', 's.organization_id');
+        // Recheck the current destination with the credential, including after a website rollback.
+        if (app) {
+          this.andOnVal('s.app_id', '=', app.id).andOnVal('s.scope_generation', '=', app.generation)
+            .andOnVal('s.organization_id', '=', app.organizationId)
+            .andOn(db.raw(`EXISTS (SELECT 1 FROM website_builder.organization_app_entry e
+              WHERE e.source_project_id=s.project_id AND e.organization_id=s.organization_id
+                AND e.mode='app' AND e.app_id=s.app_id AND e.generation=s.scope_generation)`));
+        } else {
+          this.andOnNull('s.app_id').andOn('s.scope_generation', '=', db.raw(`COALESCE((
+            SELECT CASE WHEN e.mode='website' THEN e.generation ELSE -1 END
+            FROM website_builder.organization_app_entry e
+            WHERE e.source_project_id=s.project_id AND e.organization_id=s.organization_id
+          ),0)`));
+        }
       })
       .leftJoin(`${MEMBERSHIPS_TABLE} as g`, function () {
         this.on('g.member_id', '=', 'm.id').andOn('g.project_id', '=', 'm.project_id');
@@ -387,7 +405,8 @@ export async function resolvePostGate(
   site: PostGateSite,
   typeSlug: string,
   postSlug: string,
-  readToken: () => string | null
+  readToken: () => string | null,
+  app?: { id: string; generation: number; organizationId: number }
 ): Promise<PostGateResult> {
   const gated = await listGatedPosts(site);
   const ids = gatedPostIds(gated);
@@ -411,7 +430,7 @@ export async function resolvePostGate(
   const access: MemberPostAccess = { postId: match.postId, groupIds: groupRows.map((row) => row.group_id) };
 
   const token = readToken();
-  const member = token ? await getMemberForSession(site.id, hashSessionToken(token)) : null;
+  const member = token ? await getMemberForSession(site.id, hashSessionToken(token), app) : null;
   return { decision: decideGate({ access, isMembersEnabled, member }), access, gatedPostIds: ids,
     ...(member?.guardianRestricted ? { guardianRestricted: true } : {}) };
 }

@@ -29,7 +29,7 @@ const FORM_PHOTO_MEMBERS_MESSAGE = 'Photos cannot be sent with this members form
  * - Honeypot hidden field (_hp) — bots fill it, humans don't
  * - Timestamp (_ts) — recorded at page load, validated server-side
  */
-function buildFormScript(projectId: string, apiBase: string, guardianNonce?: string): string {
+export function buildFormScript(projectId: string, apiBase: string, guardianNonce?: string): string {
   return `<script data-alloro-form-handler${guardianNonce ? ' nonce="' + guardianNonce + '"' : ''}>
 (function(){
   'use strict';

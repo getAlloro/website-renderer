@@ -51,8 +51,8 @@ addRoute('get', '/_members/events', '/events/list', () => ({}));
 addRoute('get', '/_members/events/:slug', '/events/read', req => {
   const slug = parseEventSlug(req.params.slug); return slug ? { slug } : null;
 });
-addRoute('post', '/_members/events/:slug/reserve', '/events/reserve', req => parseEventSignup(req.params.slug, req.body), eventBody);
-addRoute('post', '/_members/events/:slug/checkout', '/events/checkout', req => parseEventSignup(req.params.slug, req.body), eventBody);
+addRoute('post', '/_members/events/:slug/reserve', '/events/reserve', req => parseEventSignup(req.params.slug, req.body, 'reserve'), eventBody);
+addRoute('post', '/_members/events/:slug/checkout', '/events/checkout', req => parseEventSignup(req.params.slug, req.body, 'checkout'), eventBody);
 addRoute('post', '/_members/events/:slug/waitlist', '/events/waitlist', req => parseEventWaitlist(req.params.slug, req.body), eventBody);
 addRoute('get', '/_members/bookings/config', '/bookings/config', () => ({}));
 addRoute('get', '/_members/bookings/slots', '/bookings/slots', req => parseBookingSlots(req.query));

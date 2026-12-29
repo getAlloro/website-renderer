@@ -1,12 +1,18 @@
 /** Named wire inputs for the eight member event/booking paths; the app validates and authorizes again. */
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Match the app's eventPublic/parseEventWaitlist/bookingPublic schemas and named configuration limits.
+const DOCUMENT_HASH_SHAPE = /^[0-9a-f]{64}$/;
+const SIGNER_NAME_MAX_LENGTH = 200;
+const SIGNATURE_PREVIEW_MAX = 1800;
+const SIGNATURE_PREVIEW_SHAPE = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 const EVENT_SLUG_MAX = 80;
 const EVENT_LINES_MAX = 10;
 const EVENT_QUANTITY_MAX = 50;
 const EVENT_ANSWERS_MAX = 8;
 const EVENT_ANSWER_KEY_MAX = 40;
 const EVENT_ANSWER_MAX = 2000;
+const EVENT_CHOICES_MAX = 12;
+const EVENT_CHOICE_MAX = 120;
 const FORM_TOKEN_MAX = 200;
 const EVENT_WEBSITE_MAX = 500;
 const BOOKING_WEBSITE_MAX = 200;
@@ -17,8 +23,9 @@ const INTAKE_PASS_MAX = 600;
 const INTAKE_RETURN_PATH = /^\/(?!\/)[^\s#\\]{0,299}$/;
 
 type TicketLine = { ticketTypeId: string; quantity: number };
-type EventExtras = { formToken: string; answers?: Record<string, string>; website?: string };
-type EventSignupInput = EventExtras & { slug: string; lines: TicketLine[] };
+type EventExtras = { formToken: string; answers?: Record<string, string | string[]>; website?: string };
+type MemberSignature = { documentSha256: string; hasConsented: true; typedName: string };
+type EventSignupInput = EventExtras & { slug: string; lines: TicketLine[]; signature?: MemberSignature & { preview: string } };
 type EventWaitlistInput = EventExtras & { slug: string; ticketTypeId: string; quantity: number };
 type BookingSlotsInput = { serviceId: number; locationId?: number; staffId?: number; from: string; to: string };
 type BookingRequestInput = {
@@ -41,7 +48,12 @@ function isPositiveInteger(value: unknown, maximum: number): value is number {
 export function parseEventSlug(value: unknown): string | null {
   return isTextWithinLimit(value, EVENT_SLUG_MAX, 1) && /^[a-z0-9-]+$/.test(value) ? value : null;
 }
-function parseEventExtras(body: Record<string, unknown>): EventExtras | null {
+function validAnswer(value: unknown, signed: boolean): value is string | string[] {
+  if (isTextWithinLimit(value, EVENT_ANSWER_MAX)) return true;
+  return signed && Array.isArray(value) && value.length <= EVENT_CHOICES_MAX
+    && value.every(choice => isTextWithinLimit(choice, EVENT_CHOICE_MAX));
+}
+function parseEventExtras(body: Record<string, unknown>, signed = false): EventExtras | null {
   if (!isTextWithinLimit(body.formToken, FORM_TOKEN_MAX, 1)) return null;
   const result: EventExtras = { formToken: body.formToken };
   if (body.website !== undefined) {
@@ -51,15 +63,23 @@ function parseEventExtras(body: Record<string, unknown>): EventExtras | null {
   if (body.answers !== undefined) {
     if (!isRecord(body.answers)) return null;
     const entries = Object.entries(body.answers);
-    if (entries.length > EVENT_ANSWERS_MAX || entries.some(([key, value]) => key.length > EVENT_ANSWER_KEY_MAX || !isTextWithinLimit(value, EVENT_ANSWER_MAX))) return null;
-    result.answers = Object.fromEntries(entries) as Record<string, string>;
+    if (entries.length > EVENT_ANSWERS_MAX || entries.some(([key, value]) => key.length > EVENT_ANSWER_KEY_MAX || !validAnswer(value, signed))) return null;
+    result.answers = Object.fromEntries(entries) as EventExtras["answers"];
   }
   return result;
 }
-export function parseEventSignup(slugValue: unknown, value: unknown): EventSignupInput | null {
+/** Same consent, name and document checks for signing in My agreements and at reservation. */
+export function parseMemberSignature(value: unknown): MemberSignature | null {
+  if (!isRecord(value) || value.hasConsented !== true || typeof value.typedName !== 'string'
+    || typeof value.documentSha256 !== 'string' || !DOCUMENT_HASH_SHAPE.test(value.documentSha256)) return null;
+  const typedName = value.typedName.trim();
+  if (!isTextWithinLimit(typedName, SIGNER_NAME_MAX_LENGTH, 1)) return null;
+  return { documentSha256: value.documentSha256, hasConsented: true, typedName };
+}
+export function parseEventSignup(slugValue: unknown, value: unknown, action: 'reserve' | 'checkout'): EventSignupInput | null {
   const slug = parseEventSlug(slugValue);
   if (!slug || !isRecord(value) || !Array.isArray(value.lines) || value.lines.length === 0 || value.lines.length > EVENT_LINES_MAX) return null;
-  const extras = parseEventExtras(value);
+  const extras = parseEventExtras(value, action === 'reserve' && value.signature !== undefined);
   if (!extras) return null;
   const lines: TicketLine[] = [];
   for (const line of value.lines) {
@@ -67,7 +87,15 @@ export function parseEventSignup(slugValue: unknown, value: unknown): EventSignu
     lines.push({ ticketTypeId: line.ticketTypeId.toLowerCase(), quantity: line.quantity });
   }
   if (new Set(lines.map(line => line.ticketTypeId)).size !== lines.length) return null;
-  return { slug, lines, ...extras };
+  const signup: EventSignupInput = { slug, lines, ...extras };
+  if (action === 'reserve' && value.signature !== undefined) {
+    const input = value.signature;
+    const signature = parseMemberSignature(input);
+    if (!signature || !isRecord(input) || Object.keys(input).length !== 4
+      || !isTextWithinLimit(input.preview, SIGNATURE_PREVIEW_MAX, 1) || !SIGNATURE_PREVIEW_SHAPE.test(input.preview)) return null;
+    signup.signature = { ...signature, preview: input.preview };
+  }
+  return signup;
 }
 export function parseEventWaitlist(slugValue: unknown, value: unknown): EventWaitlistInput | null {
   const slug = parseEventSlug(slugValue);

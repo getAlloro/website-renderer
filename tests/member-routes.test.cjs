@@ -663,3 +663,23 @@ test('public guardian routes accept only the four adult inquiry fields and never
   assert.equal((await request('POST', '/_members/guardian/gate', { headers, body: {} })).status, 404);
   assert.equal(upstreamCalls.length, 2);
 });
+
+test('builder uses the cookie and trusted host, never supplied identity', async () => {
+  const body = { action: 'open', revision: 1, payload: { question: 'first' } };
+  const response = await request('POST', '/_members/builder', {
+    headers: { ...JSON_POST, cookie: 'alloro_member=' + TOKEN },
+    body: { ...body, memberId: 'wrong', projectId: 'wrong' },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers['cache-control'], /no-store/);
+  assert.deepEqual(upstreamCalls[0].body, body);
+  assert.equal(upstreamCalls[0].headers['x-alloro-site-host'], SITE);
+  assert.equal(upstreamCalls[0].headers['x-alloro-member-token'], TOKEN);
+});
+
+test('builder rejects cross-site and malformed requests before forwarding', async () => {
+  const post = (headers, body) => request('POST', '/_members/builder', { headers, body });
+  assert.equal((await post({ ...JSON_POST, origin: 'https://foreign.test' }, { action:'open' })).status, 403);
+  assert.equal((await post(JSON_POST, { action:'save', payload:[] })).status, 400);
+  assert.equal(upstreamCalls.length, 0);
+});
