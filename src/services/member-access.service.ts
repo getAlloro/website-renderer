@@ -405,7 +405,8 @@ export async function resolvePostGate(
   site: PostGateSite,
   typeSlug: string,
   postSlug: string,
-  readToken: () => string | null
+  readToken: () => string | null,
+  app?: { id: string; generation: number; organizationId: number }
 ): Promise<PostGateResult> {
   const gated = await listGatedPosts(site);
   const ids = gatedPostIds(gated);
@@ -429,7 +430,7 @@ export async function resolvePostGate(
   const access: MemberPostAccess = { postId: match.postId, groupIds: groupRows.map((row) => row.group_id) };
 
   const token = readToken();
-  const member = token ? await getMemberForSession(site.id, hashSessionToken(token)) : null;
+  const member = token ? await getMemberForSession(site.id, hashSessionToken(token), app) : null;
   return { decision: decideGate({ access, isMembersEnabled, member }), access, gatedPostIds: ids,
     ...(member?.guardianRestricted ? { guardianRestricted: true } : {}) };
 }

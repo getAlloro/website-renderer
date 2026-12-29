@@ -1,8 +1,14 @@
-/** App documents deliberately omit website markup, snippets, tracking, SEO and public wrappers. */
+/** App documents deliberately omit website snippets, tracking, SEO and public wrappers. */
 import { escapeHtml } from '../utils/shortcodes';
 import { withMembersDefaultStyle } from '../utils/members-default-style';
+import { withCoursesDefaultStyle } from '../utils/courses-default-style';
+import { withCommunityDefaultStyle } from '../utils/community-default-style';
+import { withMemberFrame } from '../utils/member-script';
 import { buildFormScript } from '../utils/renderer';
+import type { GuardianKind } from '../routes/guardian';
 import type { AppBinding } from './organization-app.service';
+
+export const APP_ASSETS = '/app-assets/base-camp/v17/';
 
 export interface AppPageInput {
   path: string;
@@ -11,9 +17,12 @@ export interface AppPageInput {
   apiBaseUrl: string;
   settings: Record<string, unknown>;
   modules: AppBinding['modules'];
-  guardian: boolean;
-  applicationId?: string;
+  guardian?: GuardianKind;
+  application?: string;
   inquiry?: boolean;
+  enrollment?: boolean;
+  content?: string;
+  nonce: string;
 }
 
 function content(input: AppPageInput): string {
@@ -23,26 +32,39 @@ function content(input: AppPageInput): string {
       <div data-alloro-members="sign-in"></div></section>`;
   }
   if (input.inquiry) return '<section data-guardian-application></section>';
-  if (input.applicationId) {
+  if (input.application) {
     return `<section class="alloro-members alloro-members-apply"><h1>Become a member</h1>
-      <div id="member-application-form">{{ form_block id='${input.applicationId}' }}</div>
+      <div id="member-application-form">${input.application}</div>
       <div data-alloro-members="application-documents"></div></section>`;
   }
-  if (input.guardian) return '<section data-guardian-page="home"></section>';
+  if (input.guardian && ['home', 'courses', 'events', 'forms'].includes(input.guardian)) {
+    return '<section data-guardian-page="' + input.guardian + '"></section>';
+  }
+  if (input.content) return input.content;
   return `<section class="alloro-community alloro-community-home"><h1>Member home</h1>
     <div data-alloro-community="home"></div><div data-alloro-courses="list"></div></section>`;
 }
 
 export function renderOrganizationAppPage(input: AppPageInput): string {
   const origin = new URL(input.apiBaseUrl).origin;
-  const script = input.inquiry ? 'alloro-member-application-v1.js' : 'alloro-members-v1.js';
-  const forms = input.applicationId ? buildFormScript(input.projectId, origin) : '';
-  const member = input.path === '/member-home' ? ' data-member-page' : '';
-  return withMembersDefaultStyle(`<!doctype html><html lang="en"${member}><head>
+  const body = content(input);
+  const scripts = [input.inquiry ? 'alloro-member-application-v1.js' : 'alloro-members-v1.js'];
+  if (/\sdata-events[\s=>]/.test(body)) scripts.push('alloro-events-v2.js');
+  if (!input.guardian && /\sdata-booking[\s=>]/.test(body)) scripts.push('alloro-booking-v2.js');
+  const imports = scripts.map(script => `<script defer src="${escapeHtml(origin)}/api/imports/${script}"></script>`).join('');
+  const forms = /<form\b/i.test(body) && (!input.guardian || input.guardian === 'form')
+    ? input.guardian ? buildFormScript(input.projectId, origin, input.nonce)
+      : buildFormScript(input.projectId, origin).replace('<script ', '<script nonce="' + input.nonce + '" ')
+    : '';
+  const member = !input.enrollment && !input.inquiry && !input.application && input.path !== '/member-login';
+  const html = `<!doctype html><html lang="en" data-alloro-app="base-camp"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow"><title>${escapeHtml(input.displayName)}</title>
-    <style>body{margin:0;color:#172e39;background:#faf9f6;font:1rem/1.5 system-ui,sans-serif}</style>
-    <script defer src="${escapeHtml(origin)}/api/imports/${script}"></script>
-    </head><body><main>${content(input)}</main>
-    <noscript>Enable JavaScript to access this member area.</noscript>${forms}</body></html>`);
+    <link rel="stylesheet" href="${APP_ASSETS}app.css">
+    ${imports}
+    <script defer nonce="${input.nonce}" src="${APP_ASSETS}app.js"></script>
+    </head><body><main>${body}</main>
+    <noscript>Enable JavaScript to access this member area.</noscript>${forms}</body></html>`;
+  const styled = withCoursesDefaultStyle(withCommunityDefaultStyle(withMembersDefaultStyle(html)));
+  return member ? withMemberFrame(styled) : styled;
 }

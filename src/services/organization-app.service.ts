@@ -10,6 +10,9 @@ export interface AppBinding {
   mode: 'app' | 'closed' | 'website' | null;
   generation: number | null;
   displayName: string;
+  templateId: string | null;
+  sourceHost: string | null;
+  coursesEnabled: boolean;
   hostname: string | null;
   settings: Record<string, unknown> | null;
   modules: { guided: boolean; builder: boolean; handoff: boolean };
@@ -59,7 +62,9 @@ export async function appBindingForHost(host: string): Promise<AppBinding | null
     )
     SELECT c.claimed AS "appHost", c.app_id AS "appId", c.source_project_id AS "projectId",
       c.organization_id AS "organizationId", a.display_name AS "displayName", a.modules,
-      e.mode, e.generation, h.hostname, r.settings,
+      e.mode, e.generation, h.hostname, r.settings, p.template_id AS "templateId",
+      p.courses_enabled AS "coursesEnabled",
+      CASE WHEN p.domain_verified_at IS NOT NULL THEN p.custom_domain END AS "sourceHost",
       CASE WHEN p.member_camp_layout #>> '{guardianApplication,enabled}' = 'true'
         THEN p.member_camp_layout #>> '{guardianApplication,path}' END AS "guardianApplication",
       CASE WHEN p.member_camp_layout #>> '{guardianApplication,enabled}' = 'true'

@@ -5,6 +5,9 @@ const { once } = require('node:events');
 const express = require('express');
 const bindings = require('../dist/services/organization-app.service');
 const access = require('../dist/services/member-access.service');
+const pages = require('../dist/services/page.service');
+const posts = require('../dist/services/singlepost.service');
+const forwarding = require('../dist/routes/member-forwarding');
 const { organizationAppRoute, organizationAppCertificate } = require('../dist/routes/organization-app');
 
 const APP = 'camp.example.test';
@@ -50,6 +53,7 @@ beforeEach(() => {
     return null;
   };
   access.getPageAccess = async (_id, path) => path === '/events/private' ? { groupIds: [] } : null;
+  access.resolvePostGate = async () => ({ access: null, decision: 'open' });
   access.listGatedPosts = async () => [{ typeSlug: 'courses', postSlug: 'private' }];
   access.getMemberForSession = async (project, token, scope) => {
     assert.equal(project, app.projectId);
@@ -86,7 +90,7 @@ test('retired website paths, aliases and native private pages redirect without f
       const result = await request(host, path + '?next=https://outside.test&code=sensitive', 'GET', signedIn);
       assert.equal(result.status, 302);
       checkPrivacy(result);
-      assert.match(result.headers.location, /^https:\/\/camp\.example\.test\/(member-login|member-home|member-apply|ask-guardian)$/);
+      assert.equal(result.headers.location, 'https://' + APP + (path === '/members' ? '/member-home' : path));
       assert.match(result.headers['set-cookie'][0], /Max-Age=0/);
     }
   }
@@ -166,4 +170,202 @@ test('TLS ask, ownership, ambiguity and localhost use the server socket port', a
   const failed = await request(SITE, '/member-login');
   assert.equal(failed.status, 503);
   checkPrivacy(failed);
+});
+
+test('only live app hosts serve the app bundle and every document gets a fresh CSP nonce', async () => {
+  const prefix = '/app-assets/base-camp/v17/';
+  for (const extension of ['js', 'css']) {
+    const path = prefix + 'app.' + extension;
+    const file = await request(APP, path);
+    assert.equal(file.status, 200);
+    checkPrivacy(file);
+    assert.match(file.headers['content-type'], extension === 'js' ? /javascript/ : /text\/css/);
+    assert.equal((await request(SITE, path)).text, 'ordinary website');
+    assert.equal((await request(APP, path, 'POST')).status, 405);
+  }
+  assert.equal((await request(APP, prefix + 'index.html')).status, 404);
+  const nonces = [];
+  for (const path of ['/member-login', '/member-home']) {
+    const page = await request(APP, path, 'GET', signedIn);
+    const [, nonce] = page.headers['content-security-policy'].match(/script-src 'nonce-([^']+)'/);
+    assert.match(page.text, /data-alloro-app="base-camp"/);
+    assert.ok(page.text.includes('nonce="' + nonce + '" src="' + prefix + 'app.js"'));
+    assert.ok(page.text.includes('href="' + prefix + 'app.css"'));
+    nonces.push(nonce);
+  }
+  assert.notEqual(...nonces);
+  app.ready = false;
+  assert.equal((await request(APP, prefix + 'app.js')).status, 404);
+});
+
+test('member events take only scoped content, preserving the widget and dropping source scripts and wrappers', async t => {
+  app.sourceHost = SITE;
+  const getPage = t.mock.method(pages, 'getPublishedPage', async (project, path) => {
+    assert.equal(project, app.projectId);
+    assert.equal(path, '/events/private');
+    return { sections: [{content:
+      '<header>old</header><footer>old</footer><style>externalRule{}</style><script>externalFn()</script>' +
+      '<div data-events data-events-api="https://hostile.invalid"><a href="/events">Back</a>' +
+      '<img src="/images/head.webp" onerror="intruder()"><a href="javascript:intruder()">bad</a>' +
+      '<iframe src="https://hostile.invalid"></iframe><form action="https://hostile.invalid"></form></div>'}] };
+  });
+  assert.equal((await request(APP, '/events/private')).status, 302);
+  assert.equal((await request(APP, '/events/public', 'GET', signedIn)).status, 404);
+  assert.equal(getPage.mock.callCount(), 0);
+  const result = await request(APP, '/events/private', 'GET', signedIn);
+  assert.equal(result.status, 200);
+  assert.match(result.text, /href="\/member-events"/);
+  assert.match(result.text, /alloro-events-v2\.js/);
+  assert.ok(result.text.includes('data-events-api="' + process.env.API_BASE_URL + '"'));
+  assert.ok(result.text.includes('src="https://' + SITE + '/images/head.webp"'));
+  assert.doesNotMatch(result.text, /externalRule|externalFn|intruder|hostile[.]invalid|<header|<footer|<iframe/);
+  user.guardianRestricted = true;
+  assert.equal((await request(APP, '/events/private', 'GET', signedIn)).status, 403);
+  assert.equal(getPage.mock.callCount(), 1);
+});
+
+test('deep links carry only display options and keep native outline restrictions for ungated lessons', async t => {
+  const lesson = '/lessons/welcome';
+  const path = lesson + '?course=basics';
+  const untrusted = path + '&token=secret&next=//outside.test';
+  app.coursesEnabled = true;
+  app.templateId = 'template';
+  assert.equal((await request(APP, untrusted)).headers.location, '/member-login?next=' + encodeURIComponent(path));
+  assert.equal((await request(SITE, '/member-courses?course=basics&code=secret')).headers.location,
+    'https://' + APP + '/member-courses?course=basics');
+  assert.equal((await request(SITE, '/member-community?board=a&topic=b&token=secret')).headers.location,
+    'https://' + APP + '/member-community?board=a&topic=b');
+  let locked = true;
+  const data = t.mock.method(posts, 'getSinglePostData', async (project, template, type, slug, options) => {
+    assert.deepEqual([project, template, type, slug, options], [app.projectId, app.templateId, 'lessons', 'welcome', {skipCache:true}]);
+    return { post: {id: 'id', title: 'Start <now>', content: '<p>Read this</p>'} };
+  });
+  t.mock.method(forwarding, 'callApp', async call => {
+    assert.equal(call.host, APP);
+    assert.equal(call.path, '/courses/outline');
+    assert.equal(call.token, TOKEN);
+    assert.equal(call.body.slug,'basics');
+    return {status:200, envelope:{success:true, error:null, data:{course:{slug:'basics'}, lessons:[{href:lesson,locked}]}}};
+  });
+  for (const url of [lesson, untrusted, '/pages/public?course=basics']) {
+    assert.equal((await request(APP, url, 'GET', signedIn)).status, 404);
+  }
+  assert.equal(data.mock.callCount(),0);
+  locked = false;
+  const result = await request(APP, untrusted, 'GET', signedIn);
+  assert.equal(result.status, 200);
+  assert.match(result.text,/Start &lt;now&gt;/);
+  assert.match(result.text,/data-alloro-courses="lesson"/);
+  access.resolvePostGate = async () => ({ access: {postId:'id'}, decision:'forbid' });
+  assert.equal((await request(APP, path, 'GET', signedIn)).status,403);
+  assert.equal(data.mock.callCount(),1);
+});
+
+test('safe login resume keeps only approved navigation values and never replays return URLs, codes or tokens', async () => {
+  const login = 'https://' + APP + '/member-login';
+  const requestLink = async next => (await request(SITE, '/member-login?token=private&next=' + encodeURIComponent(next))).headers.location;
+  const options = [
+    ['/member-courses','/member-courses'],
+    ['/member-courses?course=help&code=sensitive&token=discard', '/member-courses?course=help'],
+    ['/member-courses?course=one&course=two', '/member-courses'],
+    ['/member-community?topic=xyz&board=help&code=discard', '/member-community?board=help&topic=xyz'],
+    ['/events/private?email=sample', '/events/private'],
+    ['/courses/private?course=main&email=discard', '/courses/private?course=main'],
+  ];
+  for (const [input, expected] of options)
+    assert.equal(await requestLink(input), login + '?next=' + encodeURIComponent(expected));
+  for (const path of ['/member-login', '/member-apply', '/ask-guardian', '/_members/session', '/events/open',
+    '/store', '//other.test', 'https://other.test/', '/%2fother.test', '/member-courses/../other', '/member-home#token'])
+    assert.equal(await requestLink(path), login);
+  assert.equal((await request(SITE,'/member-login?dashboard=1&next=/member-home&token=drop')).headers.location,login+'?dashboard=1');
+});
+
+test('only managed entry points and gated pages or posts retire, even on closed or restored aliases', async () => {
+  const paths = ['/members','/member-login','/member-apply','/member-home','/member-profile','/member-schedule',
+    '/member-events','/member-agreements','/member-forms','/member-workspaces','/member-courses','/member-community',
+    '/member-check-in','/member-assets','/member-book','/member-book-your-session','/member-guide','/member-next-steps',
+    '/member-brand','/member-studio','/member-give-back','/member-billing','/member-plans','/member-join/annual',
+    '/members/assigned_form','/protected.v1','/courses/private'];
+  access.getPageAccess = async (_, path) => ['/members/assigned_form','/protected.v1'].includes(path) ? {groupIds:[]} : null;
+  for (const path of paths) {
+    const result = await request('alias.test', path + '/?code=remove');
+    assert.equal(result.status, 302, path);
+    assert.equal(result.headers.location, 'https://' + APP + (path === '/members' ? '/member-home' : path));
+  }
+  assert.equal((await request(SITE,'/MEMBER-LOGIN/')).headers.location, 'https://' + APP + '/member-login');
+  assert.equal((await request(SITE,'/courses//private')).headers.location, 'https://' + APP + '/member-home');
+  app.ready = false;
+  app.mode = 'closed';
+  for (const path of paths) assert.equal((await request(SITE,path)).status,503,path);
+  for (const path of ['/member-stories','/member-discount','/members/meetup','/events/open','/book','/store','/contact'])
+    assert.equal((await request(SITE,path)).text,'ordinary website',path);
+  app.mode = 'website';
+  for (const path of paths) assert.equal((await request(SITE,path)).text,'ordinary website',path);
+});
+
+test('agreements, billing, workspace and native enrollment retain only published control hooks', async t => {
+  const hooks = {
+    '/member-agreements': '<div data-alloro-members="agreements"></div>',
+    '/member-workspaces': '<div data-alloro-members="client-work"></div>',
+    '/member-billing': '<div data-alloro-memberships="manage"></div>',
+    '/member-plans': '<div data-alloro-memberships="plans"></div>',
+    '/member-join/annual': '<div data-alloro-memberships="join" data-plan-id="plan"></div>',
+  };
+  access.getPageAccess = async (_, path) => ['/member-agreements','/member-workspaces'].includes(path) ? {groupIds:[]} : null;
+  t.mock.method(pages,'getPublishedPage',async (_,path) => ({ sections:[{ content:hooks[path] || '<p>Not a plan</p>' }] }));
+  for (const [path,hook] of Object.entries(hooks)) {
+    const open = path === '/member-plans' || path.startsWith('/member-join/');
+    assert.equal((await request(APP,path)).status,open ? 200 : 302);
+    const response = await request(APP, path, 'GET', signedIn);
+    assert.equal(response.status,200,path);
+    assert.ok(response.text.includes(hook),path);
+    checkPrivacy(response);
+  }
+  assert.equal((await request(APP,'/member-join/missing')).status,404);
+});
+
+test('a retired host denies every registered native method before forwarding, including dynamic child routes', async t => {
+  const { membersRouter } = require('../dist/routes/members');
+  function collect(router) {
+    return router.stack.flatMap(({ handle, route }) => {
+      if (handle.stack) return collect(handle);
+      if (!route || route.methods._all) return []; // family fallback denials
+      assert.equal(typeof route.path, 'string');
+      assert.match(route.path, /^\/_members\//);
+      return Object.keys(route.methods).map(method => ({ method: method.toUpperCase(), path: route.path }));
+    });
+  }
+  const routes = collect(membersRouter);
+  assert.ok(routes.some(route => route.path === '/_members/session'));
+  assert.ok(routes.some(route => route.path.startsWith('/_members/workspaces/')));
+  for (const { method, path } of routes) {
+    const address = path.replace(/:[a-zA-Z]+/g, '00000000-0000-4000-8000-000000000001');
+    const result = await request(SITE, address, method, signedIn);
+    assert.equal(result.status, 404, method + ' ' + path);
+    checkPrivacy(result);
+    assert.equal(result.headers.location, undefined);
+    assert.equal(result.text, '');
+  }
+  assert.equal(forwarded.length, 0);
+  t.diagnostic('Verified ' + routes.length + ' method registrations across ' + new Set(routes.map(r => r.path)).size + ' native paths');
+});
+
+test('closed website sign-in provides private accessible guidance only for HTML visitors', async () => {
+  app.mode = 'closed';
+  app.ready = false;
+  for (const path of ['/member-login','/members']) {
+    const page = await request(SITE,path+'?email=sentinel&code=sentinel&next=//sentinel','GET',{accept:'text/html'});
+    assert.equal(page.status,503);
+    assert.equal(page.headers.location, undefined);
+    checkPrivacy(page);
+    assert.match(page.text, /<main><h1>Member sign-in is temporarily unavailable/);
+    assert.match(page.text, /contact your membership team/i);
+    assert.doesNotMatch(page.text, /sentinel|<script|<form|href=|src=/i);
+    assert.equal((await request(SITE,path,'GET',{accept:'application/json'})).text,'');
+    assert.equal((await request(SITE,path,'HEAD')).text,'');
+    assert.equal((await request(SITE,path,'POST')).status,405);
+  }
+  assert.equal((await request(SITE,'/member-home')).text,'');
+  assert.equal((await request(SITE,'/_members/session')).status,404);
+  assert.equal((await request(SITE,'/')).text,'ordinary website');
 });
