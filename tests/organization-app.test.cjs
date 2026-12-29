@@ -189,6 +189,9 @@ test('only live app hosts serve the app bundle and every document gets a fresh C
     const page = await request(APP, path, 'GET', signedIn);
     const [, nonce] = page.headers['content-security-policy'].match(/script-src 'nonce-([^']+)'/);
     assert.match(page.text, /data-alloro-app="base-camp"/);
+    assert.ok(page.text.includes('/api/imports/apps/base-camp/v17/alloro-members-v1.js'));
+    assert.ok(!page.text.includes('/api/imports/alloro-members-v1.js'));
+    if (path === '/member-home') assert.match(page.text, /data-member-loading/);
     assert.ok(page.text.includes('nonce="' + nonce + '" src="' + prefix + 'app.js"'));
     assert.ok(page.text.includes('href="' + prefix + 'app.css"'));
     nonces.push(nonce);

@@ -1,17 +1,18 @@
 const MEMBER_PATH = '/api/imports/alloro-members-v1.js';
+const APP_MEMBER_PATH = '/api/imports/apps/base-camp/v17/alloro-members-v1.js';
 const PREVIEW = /<html\b[^>]*\sdata-alloro-preview(?:\s|=|>)/i;
 // A comment, an inline script mentioning the bundle or an inert template is not a loader.
 const SCRIPT = /<!--[\s\S]*?-->|<(template|noscript|textarea|style)\b[^>]*>[\s\S]*?<\/\1\s*>|<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi;
 const SOURCE = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
 
 function hasMemberScript(html: string): boolean {
-  if (!html.includes(MEMBER_PATH)) return false;
+  if (!html.includes(MEMBER_PATH) && !html.includes(APP_MEMBER_PATH)) return false;
   for (const [, , attributes] of html.matchAll(SCRIPT)) {
     if (!attributes) continue;
     const source = SOURCE.exec(attributes);
     if (!source) continue;
     const url = (source[1] ?? source[2] ?? source[3]).trim().split(/[?#]/, 1)[0];
-    if (url.replace(/\/v\/\d+$/, '').endsWith(MEMBER_PATH)) return true;
+    if (url.endsWith(APP_MEMBER_PATH) || url.replace(/\/v\/\d+$/, '').endsWith(MEMBER_PATH)) return true;
   }
   return false;
 }

@@ -51,7 +51,7 @@ export function renderOrganizationAppPage(input: AppPageInput): string {
   const scripts = [input.inquiry ? 'alloro-member-application-v1.js' : 'alloro-members-v1.js'];
   if (/\sdata-events[\s=>]/.test(body)) scripts.push('alloro-events-v2.js');
   if (!input.guardian && /\sdata-booking[\s=>]/.test(body)) scripts.push('alloro-booking-v2.js');
-  const imports = scripts.map(script => `<script defer src="${escapeHtml(origin)}/api/imports/${script}"></script>`).join('');
+  const imports = scripts.map(script => `<script defer src="${escapeHtml(origin)}/api/imports/apps/base-camp/v17/${script}"></script>`).join('');
   const forms = /<form\b/i.test(body) && (!input.guardian || input.guardian === 'form')
     ? input.guardian ? buildFormScript(input.projectId, origin, input.nonce)
       : buildFormScript(input.projectId, origin).replace('<script ', '<script nonce="' + input.nonce + '" ')
