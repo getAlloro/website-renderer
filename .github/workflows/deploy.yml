@@ -61,7 +61,8 @@ jobs:
           envs: RENDERER_ENV
           script: |
             set -eu
-            cd "${{ secrets.TARGET_DIR }}/.releases/${{ github.run_id }}-${{ github.run_attempt }}"
+            # The transfer client expands home-relative paths. A quoted SSH path does not.
+            cd "$HOME/website-renderer/.releases/${{ github.run_id }}-${{ github.run_attempt }}"
             test -n "$RENDERER_ENV"
             (umask 077; set -C; printf '%s\n' "$RENDERER_ENV" > renderer.env)
             unset RENDERER_ENV
