@@ -4,6 +4,7 @@ dotenv.config();
 
 import 'express-async-errors';
 import express, { Request, Response, NextFunction } from 'express';
+import { organizationAppCertificate, organizationAppRoute } from './routes/organization-app';
 import { siteRoute } from './routes/site';
 import { worktreeGenerationPreviewRoute } from './routes/generation-preview';
 import { verifyDomainRoute } from './routes/verify-domain';
@@ -41,7 +42,8 @@ app.use(responseCompression);
 app.get('/favicon.ico', (_req, res) => res.status(204).end());
 
 // Caddy on-demand TLS validation (must be before subdomain middleware)
-app.get('/verify-domain', verifyDomainRoute);
+app.get('/verify-domain', organizationAppCertificate, verifyDomainRoute);
+app.use(organizationAppRoute);
 
 // Public JSON API (must be before subdomain middleware — uses :hostname path param)
 app.use(apiRouter);
