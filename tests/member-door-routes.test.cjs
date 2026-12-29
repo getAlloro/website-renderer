@@ -261,3 +261,56 @@ test('member booking request retains only a bounded named native intake pass', a
   assert.equal(legacy.status, 200); assert.equal(calls.at(-1).body.intakePass, undefined);
   assert.equal(calls.at(-1).headers.origin, undefined);
 });
+
+const privateReservation = '/_members/events/workshop/reserve';
+const agreement = { documentSha256: 'ab'.repeat(32), preview: 'header.payload.proof', hasConsented: true, typedName: 'Alex Example' };
+const browser = { ...HEADERS, 'user-agent': 'T'.repeat(550), 'x-alloro-visitor-agent': 'forged' };
+
+test('private event reservation carries only the signed preview, consent and trusted browser context', async () => {
+  for (const signed of [agreement, { ...agreement, preview: 'a.b.' + 'c'.repeat(1796), typedName: 'X'.repeat(200) }]) {
+    const res = await request('POST', privateReservation, {
+      ...signup, signature: { ...signed, typedName: ' ' + signed.typedName + ' ' }, visitorAgent: 'forged', memberId: OTHER,
+    }, browser);
+    assert.equal(res.status, 200); privateAnswer(res);
+    const call = calls.at(-1);
+    assert.equal(call.url, '/api/site-members-public/events/reserve');
+    assert.deepEqual(call.body, { slug: 'workshop', ...signup, signature: signed });
+    assert.equal(call.headers['x-alloro-visitor-agent'], 'T'.repeat(512));
+    assert.equal(call.headers['x-alloro-member-token'], TOKEN);
+  }
+});
+
+test('partial signatures and untrusted signature fields never reach reservation', async () => {
+  for (const signature of [null, false, [], {}, { ...agreement, hasConsented: 'true' }, { ...agreement, hasConsented: false },
+    { ...agreement, typedName: '  ' }, { ...agreement, typedName: 'x'.repeat(201) }, { ...agreement, typedName: 1 },
+    { ...agreement, documentSha256: 'x'.repeat(64) }, { ...agreement, documentSha256: 'a'.repeat(63) },
+    { ...agreement, preview: 'a.b.' + 'c'.repeat(1797) }, { ...agreement, preview: 'invalid' }, { ...agreement, preview: null },
+    { ...agreement, memberId: OTHER }, { ...agreement, documentHtml: 'untrusted' }]) {
+    const res = await request('POST', privateReservation, { ...signup, signature });
+    assert.equal(res.status, 400); privateAnswer(res);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('unsigned reservations, checkout and waitlist never pass a visitor agent or signature', async () => {
+  for (const [method, path, , body, expected] of routes.slice(1, 4)) {
+    const payload = path === privateReservation ? body : { ...body, signature: agreement };
+    const res = await request(method, path, payload, browser);
+    assert.equal(res.status, 200); privateAnswer(res);
+    assert.deepEqual(calls.at(-1).body, expected);
+    assert.equal(calls.at(-1).headers['x-alloro-visitor-agent'], undefined);
+  }
+});
+
+test('signed intake forwards bounded multiple picks and rejects malformed answers', async () => {
+  for (const picks of [[null], [['nested']], Array(13).fill('One'), ['x'.repeat(121)]]) {
+    const bad = await request('POST', privateReservation, { ...signup, answers: { picks }, signature: agreement });
+    assert.equal(bad.status, 400);
+  }
+  assert.equal(calls.length, 0);
+  const answers = { sector: 'Photography', services: ['Portraits', 'Events'] };
+  const result = await request('POST', privateReservation, { ...signup, answers, signature: agreement });
+  assert.equal(result.status, 200);
+  assert.deepEqual(calls.at(-1).body.answers, answers);
+  privateAnswer(result);
+});

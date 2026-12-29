@@ -20,6 +20,7 @@ const SITE_HOST_HEADER = 'x-alloro-site-host';
 const VISITOR_IP_HEADER = 'x-alloro-visitor-ip';
 // The visitor's browser name, sent only on an agreement signature so the signed copy records her browser.
 const VISITOR_AGENT_HEADER = 'x-alloro-visitor-agent';
+const VISITOR_AGENT_MAX_LENGTH = 512;
 const MEMBER_TOKEN_HEADER = 'x-alloro-member-token';
 
 export interface Envelope {
@@ -42,6 +43,10 @@ function isEnvelope(value: unknown): value is Envelope {
   return !!value && typeof value === 'object' && typeof (value as { success?: unknown }).success === 'boolean';
 }
 
+export function signerBrowser(req: Request): string | null {
+  return req.get('user-agent')?.slice(0, VISITOR_AGENT_MAX_LENGTH) || null;
+}
+
 export function boundedString(value: unknown, maxLength: number): string | null {
   return typeof value === 'string' && value.length > 0 && value.length <= maxLength ? value : null;
 }
@@ -57,7 +62,7 @@ export interface UpstreamCall {
   path:
     | '/code' | '/verify' | '/session' | '/signout' | '/files/open'
     | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'
-    | '/home' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'
+    | '/home' | '/builder' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
     | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
     | '/community/posts/report' | '/camp/feed' | '/camp/reaction'
@@ -154,7 +159,8 @@ export async function forwardMemberCall(req: Request, res: Response, path: Membe
   const ctx = context(req, res);
   if (!ctx) return;
   const origin = path === '/bookings/intake-link' && typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
-  const result = await callApp({ method: 'POST', path, ...ctx, token, body, ...(origin ? { origin } : {}) });
+  const visitorAgent = path === '/events/reserve' && 'signature' in body && body.signature ? signerBrowser(req) : null;
+  const result = await callApp({ method: 'POST', path, ...ctx, token, body, visitorAgent, ...(origin ? { origin } : {}) });
   if (!result || !isCompleteEnvelope(result.envelope)) { unavailable(res); return; }
   if (result.retryAfter && /^[0-9]{1,6}$/.test(result.retryAfter)) res.set('Retry-After', result.retryAfter);
   res.status(result.status).json(result.envelope);

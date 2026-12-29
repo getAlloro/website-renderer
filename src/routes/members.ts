@@ -62,9 +62,10 @@
 import express, { Router, Request, Response, NextFunction } from 'express';
 import { memberForbiddenPage } from '../templates/member-forbidden';
 import { pageNotFoundPage } from '../templates/page-not-found';
-import { boundedString, callApp, context, fail, siteHost, unavailable, type Envelope, type UpstreamCall } from './member-forwarding';
+import { boundedString, callApp, context, fail, signerBrowser, siteHost, unavailable, type Envelope, type UpstreamCall } from './member-forwarding';
 import { guardianApplication } from './guardian';
 import { memberDoorRouter } from './member-door';
+import { parseMemberSignature } from './member-door-inputs';
 import { membershipDoorRouter } from './membership-door';
 import { workspaceDoorRouter } from './workspace-door';
 import { profileDoorRouter } from './profile-door';
@@ -86,9 +87,6 @@ const COMMUNITY_WRITE_BODY_LIMIT = '24kb';
 // A members-only form's answer. Must match FORM_MEMBER_SEND_BODY_LIMIT in the app's config/formSendAccess.ts.
 const FORM_SEND_BODY_LIMIT = '256kb';
 
-// The signature records the member's own browser, capped exactly as before.
-const VISITOR_AGENT_MAX_LENGTH = 512;
-
 const MAX_EMAIL_LENGTH = 320;
 const MAX_CODE_LENGTH = 64;
 const MAX_NEXT_LENGTH = 512;
@@ -107,7 +105,7 @@ function noStore(_req: Request, res: Response, next: NextFunction): void {
 }
 
 // Private community, camp and guardian paths, as the router sees them under /_members.
-const COMMUNITY_SUBPATH = /^\/(?:community|camp|guardian)(?:\/|$)/i;
+const COMMUNITY_SUBPATH = /^\/(?:community|camp|guardian|builder)(?:\/|$)/i;
 
 /**
  * Every answer about the community is private to one member, never cached and never indexed: the
@@ -134,6 +132,7 @@ function isWrite(req: Request): boolean {
 
 // The three POST routes that carry a member's post. Only these get the larger body cap.
 const COMMUNITY_LARGE_BODY_SUBPATHS = [
+  /^\/builder\/?$/i,
   /^\/community\/boards\/[^/]+\/topics\/?$/i,
   /^\/community\/topics\/[^/]+\/replies\/?$/i,
   COMMUNITY_POST_SUBPATH,
@@ -346,7 +345,7 @@ membersRouter.get(`${FILES_PATH}:id`, async (req: Request, res: Response) => {
 const COURSE_SLUG_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COURSE_SLUG_MAX_LENGTH = 120;
 
-type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo' | '/home' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'>;
+type CourseCall = Extract<UpstreamCall['path'], '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo' | '/home' | '/builder' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'>;
 
 function notFound(res: Response): void {
   fail(res, 404, 'NOT_FOUND', 'Not found.');
@@ -357,7 +356,7 @@ function notFound(res: Response): void {
  * through. The app is asked signed in or not, so a site with courses off answers 404 here
  * exactly as the app does.
  */
-async function forwardCourseCall(req: Request, res: Response, path: CourseCall, body: Record<string, string | number> = {}): Promise<void> {
+async function forwardCourseCall(req: Request, res: Response, path: CourseCall, body: Record<string, string | number | Record<string, unknown>> = {}): Promise<void> {
   res.set('Cache-Control', 'private, no-store').vary('Cookie');
   const ctx = context(req, res);
   if (!ctx) return;
@@ -385,6 +384,17 @@ function postId(raw: string): string | null {
 membersRouter.get('/_members/home', async (req: Request, res: Response) => {
   res.set('X-Robots-Tag', 'noindex, nofollow');
   await forwardCourseCall(req, res, '/home');
+});
+
+// The member and site always come from the session and forwarded host.
+membersRouter.post('/_members/builder', async (req: Request, res: Response) => {
+  const { action, revision, payload } = req.body ?? {};
+  if (typeof action !== 'string' || (revision !== undefined && !Number.isSafeInteger(revision)) ||
+      (payload !== undefined && (!payload || typeof payload !== 'object' || Array.isArray(payload)))) {
+    fail(res, 400, 'INVALID_INPUT', 'Check the submitted fields.');
+    return;
+  }
+  await forwardCourseCall(req, res, '/builder', { action, revision, payload });
 });
 
 // Private dashboard tools. The session and site come only from the renderer context.
@@ -676,11 +686,6 @@ membersRouter.post('/_members/forms/submit', async (req: Request, res: Response)
   res.status(result.status).json(result.envelope);
 });
 
-// A document hash as the app sends it: 64 lower-case hex characters.
-const DOCUMENT_HASH_SHAPE = /^[0-9a-f]{64}$/;
-// Must match the app's typed-name limit for an agreement signature.
-const SIGNER_NAME_MAX_LENGTH = 200;
-
 /** Forward one agreement call with her session token. The answer is hers alone: never cached or indexed. */
 async function forwardAgreementCall(
   req: Request,
@@ -690,9 +695,9 @@ async function forwardAgreementCall(
 ): Promise<void> {
   const ctx = context(req, res);
   if (!ctx) return;
-  const agent = path === '/agreements/sign' ? (req.get('user-agent') ?? '').slice(0, VISITOR_AGENT_MAX_LENGTH) : '';
+  const visitorAgent = path === '/agreements/sign' ? signerBrowser(req) : null;
   const result = await callApp({
-    method: 'POST', path, ...ctx, visitorAgent: agent || null, token: readMemberToken(req.headers.cookie), body,
+    method: 'POST', path, ...ctx, visitorAgent, token: readMemberToken(req.headers.cookie), body,
   });
   if (!result) {
     unavailable(res);
@@ -728,15 +733,12 @@ membersRouter.post('/_members/agreements/sign', async (req: Request, res: Respon
     fail(res, 404, 'AGREEMENT_NOT_FOUND', 'This agreement is not available.');
     return;
   }
-  const documentSha256 = typeof req.body?.documentSha256 === 'string' && DOCUMENT_HASH_SHAPE.test(req.body.documentSha256)
-    ? req.body.documentSha256
-    : null;
-  const typedName = boundedString(typeof req.body?.typedName === 'string' ? req.body.typedName.trim() : null, SIGNER_NAME_MAX_LENGTH);
-  if (!documentSha256 || req.body?.hasConsented !== true || !typedName) {
+  const signature = parseMemberSignature(req.body);
+  if (!signature) {
     fail(res, 400, 'INVALID_REQUEST', 'Tick the box and type your full name to sign.');
     return;
   }
-  await forwardAgreementCall(req, res, '/agreements/sign', { id, documentSha256, hasConsented: true, typedName });
+  await forwardAgreementCall(req, res, '/agreements/sign', { id, ...signature });
 });
 
 // Anything else under /_members is not a page: never let it fall through to the site route.
