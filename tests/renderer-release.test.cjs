@@ -79,3 +79,27 @@ test('startup failure restores the actual previous PM2 release', t => {
   assert.notEqual(run.status, 0);
   assert.deepEqual(actions.slice(-2), [previous + ' start ecosystem.config.js --only website-builder', previous + ' save']);
 });
+
+test('only the staged SSH step writes private settings and it refuses an empty or reused file', t => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../.github/workflows/deploy.yml'), 'utf8');
+  const [upload, remote] = workflow.split('uses: appleboy/ssh-action@');
+  assert.doesNotMatch(upload, /ENV_FILE|renderer\.env/);
+  assert.match(remote, /envs: RENDERER_ENV/);
+  const script = remote.split('script: |')[1].replace(/^\s*cd .*$/m, '');
+  const cwd = fs.mkdtempSync(path.resolve(__dirname, '../dist/config-test-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const file = path.join(cwd, 'renderer.env');
+  fs.writeFileSync(path.join(cwd, 'deploy-renderer.sh'), 'test -z "${RENDERER_ENV+x}"');
+  const run = value => spawnSync('bash', ['-c', script], {
+    cwd, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', RENDERER_ENV: value },
+  });
+  assert.notEqual(run('').status, 0);
+  assert.equal(fs.existsSync(file), false);
+  const value = "TEST='first line'\nSECOND=with $literal and spaces";
+  const result = run(value);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout + result.stderr, '');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.notEqual(run('replace').status, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), value + '\n');
+});

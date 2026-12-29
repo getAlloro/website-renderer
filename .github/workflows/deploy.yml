@@ -29,18 +29,14 @@ jobs:
 
       - name: Prepare deployment bundle
         env:
-          RENDERER_ENV: ${{ secrets.ENV_FILE }}
           TARGET_DIR: ${{ secrets.TARGET_DIR }}
         run: |
-          test -n "$RENDERER_ENV"
           test -n "$TARGET_DIR"
           mkdir bundle
           cp -r dist bundle/
           if test -d public; then cp -r public bundle/; fi
           cp package*.json ecosystem.config.js ops/deploy-renderer.sh bundle/
           curl --fail --silent --show-error --retry 2 https://registry.npmjs.org/node-linux-arm64/-/node-linux-arm64-22.23.1.tgz -o bundle/node-arm64.tgz
-          umask 077
-          printf '%s\n' "$RENDERER_ENV" > bundle/renderer.env
 
       - name: Upload isolated release
         uses: appleboy/scp-action@v0.1.5
@@ -55,12 +51,18 @@ jobs:
 
       - name: Verify release and switch only the renderer
         uses: appleboy/ssh-action@v1.2.0
+        env:
+          RENDERER_ENV: ${{ secrets.ENV_FILE }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           port: ${{ secrets.EC2_PORT }}
           key: ${{ secrets.EC2_KEY }}
+          envs: RENDERER_ENV
           script: |
-            set -e
+            set -eu
             cd "${{ secrets.TARGET_DIR }}/.releases/${{ github.run_id }}-${{ github.run_attempt }}"
+            test -n "$RENDERER_ENV"
+            (umask 077; set -C; printf '%s\n' "$RENDERER_ENV" > renderer.env)
+            unset RENDERER_ENV
             bash deploy-renderer.sh
