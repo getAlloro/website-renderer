@@ -85,13 +85,17 @@ test('only the staged SSH step writes private settings and it refuses an empty o
   const [upload, remote] = workflow.split('uses: appleboy/ssh-action@');
   assert.doesNotMatch(upload, /ENV_FILE|renderer\.env/);
   assert.match(remote, /envs: RENDERER_ENV/);
-  const script = remote.split('script: |')[1].replace(/^\s*cd .*$/m, '');
-  const cwd = fs.mkdtempSync(path.resolve(__dirname, '../dist/config-test-'));
-  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const script = remote.split('script: |')[1]
+    .replace('${{ github.run_id }}', '427')
+    .replace('${{ github.run_attempt }}', '2');
+  const home = fs.mkdtempSync(path.resolve(__dirname, '../dist/config-test-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const cwd = path.join(home, 'website-renderer', '.releases', '427-2');
+  fs.mkdirSync(cwd, { recursive: true });
   const file = path.join(cwd, 'renderer.env');
   fs.writeFileSync(path.join(cwd, 'deploy-renderer.sh'), 'test -z "${RENDERER_ENV+x}"');
   const run = value => spawnSync('bash', ['-c', script], {
-    cwd, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', RENDERER_ENV: value },
+    cwd: home, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: home, RENDERER_ENV: value },
   });
   assert.notEqual(run('').status, 0);
   assert.equal(fs.existsSync(file), false);
