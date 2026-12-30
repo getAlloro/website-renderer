@@ -7,6 +7,7 @@ import { withMemberFrame } from '../utils/member-script';
 import { buildFormScript } from '../utils/renderer';
 import type { GuardianKind } from '../routes/guardian';
 import type { AppBinding } from './organization-app.service';
+import { APP_CSS, APP_JS } from './organization-app-assets';
 
 export const APP_ASSETS = '/app-assets/base-camp/v17/';
 
@@ -45,25 +46,32 @@ function content(input: AppPageInput): string {
     <div data-alloro-community="home"></div><div data-alloro-courses="list"></div></section>`;
 }
 
-export function renderOrganizationAppPage(input: AppPageInput): string {
+type PrivateReview = Pick<AppPageInput, 'nonce' | 'apiBaseUrl'> & { review: true };
+
+export function renderOrganizationAppPage(input: AppPageInput | PrivateReview): string {
   const origin = new URL(input.apiBaseUrl).origin;
-  const body = content(input);
-  const scripts = [input.inquiry ? 'alloro-member-application-v1.js' : 'alloro-members-v1.js'];
+  const review = 'review' in input;
+  const body = review
+    ? '<section class="alloro-community alloro-community-home"><h1>Member home</h1></section>'
+    : content(input);
+  const scripts = [!review && input.inquiry ? 'alloro-member-application-v1.js' : 'alloro-members-v1.js'];
   if (/\sdata-events[\s=>]/.test(body)) scripts.push('alloro-events-v2.js');
-  if (!input.guardian && /\sdata-booking[\s=>]/.test(body)) scripts.push('alloro-booking-v2.js');
+  if (!review && !input.guardian && /\sdata-booking[\s=>]/.test(body)) scripts.push('alloro-booking-v2.js');
   const imports = scripts.map(script => `<script defer src="${escapeHtml(origin)}/api/imports/apps/base-camp/v17/${script}"></script>`).join('');
-  const forms = /<form\b/i.test(body) && (!input.guardian || input.guardian === 'form')
+  const forms = !review && /<form\b/i.test(body) && (!input.guardian || input.guardian === 'form')
     ? input.guardian ? buildFormScript(input.projectId, origin, input.nonce)
       : buildFormScript(input.projectId, origin).replace('<script ', '<script nonce="' + input.nonce + '" ')
     : '';
-  const member = !input.enrollment && !input.inquiry && !input.application && input.path !== '/member-login';
-  const html = `<!doctype html><html lang="en" data-alloro-app="base-camp"><head>
+  const member = review || !input.enrollment && !input.inquiry && !input.application && input.path !== '/member-login';
+  // Inline only compiled V17 assets on the website. Its own /app-assets/* namespace stays untouched.
+  const html = `<!doctype html><html lang="en" data-alloro-app="base-camp"${review ? ' data-app-review="1"' : ''}><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex,nofollow"><title>${escapeHtml(input.displayName)}</title>
-    <link rel="stylesheet" href="${APP_ASSETS}app.css">
+    <meta name="robots" content="noindex,nofollow"><title>${review ? 'Base Camp · Private test' : escapeHtml(input.displayName)}</title>
+    ${review ? `<style>${APP_CSS}</style>` : `<link rel="stylesheet" href="${APP_ASSETS}app.css">`}
     ${imports}
-    <script defer nonce="${input.nonce}" src="${APP_ASSETS}app.js"></script>
+    ${review ? '' : `<script defer nonce="${input.nonce}" src="${APP_ASSETS}app.js"></script>`}
     </head><body><main>${body}</main>
+    ${review ? `<script nonce="${input.nonce}">${APP_JS}</script>` : ''}
     <noscript>Enable JavaScript to access this member area.</noscript>${forms}</body></html>`;
   const styled = withCoursesDefaultStyle(withCommunityDefaultStyle(withMembersDefaultStyle(html)));
   return member ? withMemberFrame(styled) : styled;

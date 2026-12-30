@@ -15,6 +15,7 @@ import { resolveFormBlocks } from '../services/form.service';
 import { guardianKind, type GuardianKind } from './guardian';
 import { callApp, isCompleteEnvelope, siteHost } from './member-forwarding';
 import { membersRouter } from './members';
+import { REVIEW_API, reviewSessionStatus } from './app-review';
 
 // Managed addresses remain closed even if their access rows have been withdrawn.
 // Other slugs (including public pages such as /member-stories) use their own published access rules.
@@ -213,6 +214,21 @@ async function appDocument(req: Request, res: Response, binding: AppBinding, pat
   }));
 }
 
+/** Stay on the website origin and use its ordinary sign-in. Never read website sections or cache a draft. */
+async function reviewDocument(req: Request, res: Response): Promise<void> {
+  privateResponse(res);
+  if (req.method !== 'GET') return deny(res, 405);
+  const status = await reviewSessionStatus(req);
+  if (status === 401) {
+    res.redirect(302, buildSignInRedirect('/member-home', '?app-review=1'));
+    return;
+  }
+  if (status !== 200) return deny(res, status);
+  res.type('html').send(renderOrganizationAppPage({
+    review: true, nonce: contentPolicy(res, true), apiBaseUrl: getApiBaseUrl(),
+  }));
+}
+
 /** No redirect of write requests, tokens, return URLs or unknown query parameters. */
 export async function organizationAppRoute(req: Request, res: Response, next: NextFunction): Promise<void> {
   const host = exactHost(req.headers.host);
@@ -221,7 +237,11 @@ export async function organizationAppRoute(req: Request, res: Response, next: Ne
     const binding = await appBindingForHost(host);
     // The legacy generic parser recognizes any *.sites.* suffix. Only our real suffix may name a generated site.
     if (!binding?.appHost && /^[^.]+[.]sites[.]/.test(host) && !generatedName(host)) return deny(res);
-    if (!binding || !binding.appHost && binding.mode === 'website') return next();
+    if (!binding || !binding.appHost && binding.mode === 'website') {
+      if (req.originalUrl === '/member-home?app-review=1') return await reviewDocument(req, res);
+      return next();
+    }
+    if (REVIEW_API.test(req.path)) return deny(res);
     const normalized = req.path.replace(/\/+$/, '') || '/';
     const path = managedPath(normalized.toLowerCase()) ? normalized.toLowerCase() : normalized;
     const available = binding.ready && binding.certificate && binding.hostname && binding.appId;

@@ -63,6 +63,7 @@ export interface UpstreamCall {
     | '/code' | '/verify' | '/session' | '/signout' | '/files/open'
     | '/courses/list' | '/courses/outline' | '/lessons/state' | '/lessons/done' | '/lessons/undo'
     | '/home' | '/builder' | '/dashboard' | '/search' | '/updates' | '/updates/read' | '/lessons/open'
+    | '/app-review/session' | '/app-review/dashboard' | '/app-review/builder'
     | '/community/boards' | '/community/board' | '/community/topic' | '/community/profile'
     | '/community/topics/create' | '/community/replies/create' | '/community/posts/edit' | '/community/posts/delete'
     | '/community/posts/report' | '/camp/feed' | '/camp/reaction'

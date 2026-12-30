@@ -64,6 +64,7 @@ import { memberForbiddenPage } from '../templates/member-forbidden';
 import { pageNotFoundPage } from '../templates/page-not-found';
 import { boundedString, callApp, context, fail, signerBrowser, siteHost, unavailable, type Envelope, type UpstreamCall } from './member-forwarding';
 import { guardianApplication } from './guardian';
+import { appReviewApi, REVIEW_API } from './app-review';
 import { memberDoorRouter } from './member-door';
 import { parseMemberSignature } from './member-door-inputs';
 import { membershipDoorRouter } from './membership-door';
@@ -105,7 +106,7 @@ function noStore(_req: Request, res: Response, next: NextFunction): void {
 }
 
 // Private community, camp and guardian paths, as the router sees them under /_members.
-const COMMUNITY_SUBPATH = /^\/(?:community|camp|guardian|builder)(?:\/|$)/i;
+const COMMUNITY_SUBPATH = /^\/(?:community|camp|guardian|builder|app-review)(?:\/|$)/i;
 
 /**
  * Every answer about the community is private to one member, never cached and never indexed: the
@@ -130,9 +131,9 @@ function isWrite(req: Request): boolean {
   return req.method === 'DELETE' && (LESSON_DONE_SUBPATH.test(req.path) || COMMUNITY_POST_SUBPATH.test(req.path));
 }
 
-// The three POST routes that carry a member's post. Only these get the larger body cap.
+// Posts and interview answers can contain up to 4,000 characters.
 const COMMUNITY_LARGE_BODY_SUBPATHS = [
-  /^\/builder\/?$/i,
+  /^\/(?:app-review\/)?builder\/?$/i,
   /^\/community\/boards\/[^/]+\/topics\/?$/i,
   /^\/community\/topics\/[^/]+\/replies\/?$/i,
   COMMUNITY_POST_SUBPATH,
@@ -146,8 +147,8 @@ const communityWriteJsonBody = express.json({ limit: COMMUNITY_WRITE_BODY_LIMIT,
 const formSendJsonBody = express.json({ limit: FORM_SEND_BODY_LIMIT, type: 'application/json' });
 
 /**
- * 8 KiB for every route; 24 KiB only for a POST that carries a post; 256 KiB only for the
- * members-only form send. Runs after the same-site check.
+ * 8 KiB by default, 24 KiB for posts and interview answers, 256 KiB for the members-only
+ * form send. Runs after the same-site check.
  */
 function parseJsonBody(req: Request, res: Response, next: NextFunction): void {
   if (req.method === 'POST' && FORM_SEND_SUBPATH.test(req.path)) {
@@ -159,16 +160,19 @@ function parseJsonBody(req: Request, res: Response, next: NextFunction): void {
 }
 
 /**
- * Cross-site defence for every write: see isSameSiteJsonPost. Runs before the body is read.
+ * Cross-site defence for every write and any Origin supplied on a private review read.
  * Any other DELETE is left to answer 404 below, as it always has.
  */
 function requireSameSiteJsonPost(req: Request, res: Response, next: NextFunction): void {
-  if (!isWrite(req)) {
+  const review = REVIEW_API.test(req.originalUrl);
+  const read = review && req.method === 'GET';
+  if (!isWrite(req) && !read) {
     next();
     return;
   }
   const origin = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
-  if (!isSameSiteJsonPost({ origin, host: req.headers.host, contentType: req.headers['content-type'] })) {
+  const contentType = req.headers['content-type'] ?? (read ? 'application/json' : undefined);
+  if ((review && !read && !origin) || !isSameSiteJsonPost({ origin, host: req.headers.host, contentType })) {
     fail(res, 403, 'FORBIDDEN', 'This request is not allowed.');
     return;
   }
@@ -184,6 +188,7 @@ membersRouter.use(workspaceDoorRouter);
 membersRouter.use(profileDoorRouter);
 
 membersRouter.use('/_members', noStore, communityPrivate, requireSameSiteJsonPost, parseJsonBody);
+membersRouter.use('/_members/app-review', appReviewApi);
 
 membersRouter.get('/_members/guardian/application', guardianApplication);
 membersRouter.post('/_members/guardian/inquiry', guardianApplication);
