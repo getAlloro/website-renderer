@@ -188,3 +188,18 @@ test('malformed and cross-site calls, unauthorized operations and app hosts neve
   assert.equal((await request(API + 'session')).status, 404);
   assert.equal(calls.length, 0);
 });
+
+test('signed review negotiates an exact supported package, rejecting mismatched or missing fields', async () => {
+  const pin = { key: 'base-camp', version: 17, packageRef: 'base-camp/v17', kind: 'base-camp' };
+  const session = release => [200, ok({ signedIn: true, appReview: true, release })];
+  answer = () => session(pin);
+  const pinned = await request(PAGE);
+  assert.equal(pinned.status, 200);
+  assert.match(pinned.text, /\/apps\/base-camp\/v17\/alloro-members-v1\.js/);
+  for (const release of [null, {}, { ...pin, version: '17' }, { ...pin, version: 18 },
+    { ...pin, kind: 'directory' }, { ...pin, packageRef: 'untrusted' }, { ...pin, key: 'other' }]) {
+    answer = () => session(release);
+    assert.equal((await request(PAGE)).status, 503);
+    assert.equal((await request(API + 'session')).status, 503);
+  }
+});

@@ -11,6 +11,8 @@ export interface AppBinding {
   generation: number | null;
   displayName: string;
   templateId: string | null;
+  templateKey: string | null;
+  templateVersion: number | null;
   sourceHost: string | null;
   coursesEnabled: boolean;
   hostname: string | null;
@@ -62,6 +64,7 @@ export async function appBindingForHost(host: string): Promise<AppBinding | null
     )
     SELECT c.claimed AS "appHost", c.app_id AS "appId", c.source_project_id AS "projectId",
       c.organization_id AS "organizationId", a.display_name AS "displayName", a.modules,
+      a.template_key AS "templateKey", a.template_version AS "templateVersion",
       e.mode, e.generation, h.hostname, r.settings, p.template_id AS "templateId",
       p.courses_enabled AS "coursesEnabled",
       CASE WHEN p.domain_verified_at IS NOT NULL THEN p.custom_domain END AS "sourceHost",
@@ -69,7 +72,7 @@ export async function appBindingForHost(host: string): Promise<AppBinding | null
         THEN p.member_camp_layout #>> '{guardianApplication,path}' END AS "guardianApplication",
       CASE WHEN p.member_camp_layout #>> '{guardianApplication,enabled}' = 'true'
         THEN p.member_camp_layout #>> '{guardianApplication,adultPath}' END AS "adultApplication",
-      (c.canonical AND a.template_key='base-camp' AND a.template_version=17
+      (c.canonical
         AND p.members_enabled AND p.archived_at IS NULL AND o.archived_at IS NULL
         AND h.verified_at IS NOT NULL AND NOT (c.claimed AND EXISTS(SELECT 1 FROM websites))
         AND a.status IN ('linked','active','paused')) AS certificate,
