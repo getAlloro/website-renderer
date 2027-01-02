@@ -4,6 +4,7 @@ dotenv.config();
 
 import 'express-async-errors';
 import express, { Request, Response, NextFunction } from 'express';
+import { appRelease, RENDERER_RELEASES } from './services/organization-app-releases';
 import { organizationAppCertificate, organizationAppRoute } from './routes/organization-app';
 import { siteRoute } from './routes/site';
 import { worktreeGenerationPreviewRoute } from './routes/generation-preview';
@@ -40,6 +41,14 @@ app.use(responseCompression);
 
 // Ignore favicon requests
 app.get('/favicon.ico', (_req, res) => res.status(204).end());
+
+// Static package identities only. Never expose tenant, account or deployment configuration.
+app.get('/_alloro/app-releases', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(RENDERER_RELEASES.filter(({ key, version }) => {
+    const pkg = appRelease(key, version);
+    return !!pkg?.css.trim() && !!pkg.js.trim();
+  }));
+});
 
 // Caddy on-demand TLS validation (must be before subdomain middleware)
 app.get('/verify-domain', organizationAppCertificate, verifyDomainRoute);

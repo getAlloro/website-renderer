@@ -44,7 +44,7 @@ beforeEach(() => {
   delete process.env.ALLORO_WORKTREE_TEST_MODE;
   forwarded.length = 0;
   user = { memberId: 'member', groupIds: [] };
-  app = { appHost: true, appId: 'app', organizationId: 1, projectId: 'project', mode: 'app',
+  app = { appHost: true, templateKey: 'base-camp', templateVersion: 17, appId: 'app', organizationId: 1, projectId: 'project', mode: 'app',
     generation: 4, displayName: 'App <script>', hostname: APP, settings: {}, modules: { guided: true },
     ready: true, certificate: true, guardianApplication: '/ask-guardian', adultApplication: '/member-apply' };
   bindings.appBindingForHost = async host => {
@@ -371,4 +371,17 @@ test('closed website sign-in provides private accessible guidance only for HTML 
   assert.equal((await request(SITE,'/member-home')).text,'');
   assert.equal((await request(SITE,'/_members/session')).status,404);
   assert.equal((await request(SITE,'/')).text,'ordinary website');
+});
+
+test('unknown app releases cannot get certificates, member traffic or old package assets', async () => {
+  for (const [templateKey, templateVersion] of [['base-camp', 18], ['base-camp', '17'], ['other', 17], [null, null]]) {
+    Object.assign(app, { templateKey, templateVersion });
+    assert.equal((await request('ask.test', '/verify-domain?domain=' + APP)).status, 404);
+    for (const path of ['/member-login','/member-home','/_members/session','/app-assets/base-camp/v17/app.js']) {
+      assert.equal((await request(APP, path, 'GET', signedIn)).status, 404);
+    }
+    assert.equal((await request(SITE, '/member-home')).status, 503);
+    assert.equal((await request(SITE, '/')).text, 'ordinary website');
+    assert.equal(forwarded.length, 0);
+  }
 });

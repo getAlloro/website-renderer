@@ -1,18 +1,17 @@
 const MEMBER_PATH = '/api/imports/alloro-members-v1.js';
-const APP_MEMBER_PATH = '/api/imports/apps/base-camp/v17/alloro-members-v1.js';
 const PREVIEW = /<html\b[^>]*\sdata-alloro-preview(?:\s|=|>)/i;
 // A comment, an inline script mentioning the bundle or an inert template is not a loader.
 const SCRIPT = /<!--[\s\S]*?-->|<(template|noscript|textarea|style)\b[^>]*>[\s\S]*?<\/\1\s*>|<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi;
 const SOURCE = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
 
-function hasMemberScript(html: string): boolean {
-  if (!html.includes(MEMBER_PATH) && !html.includes(APP_MEMBER_PATH)) return false;
+function hasMemberScript(html: string, appMemberPath?: string): boolean {
+  if (!html.includes(MEMBER_PATH) && (!appMemberPath || !html.includes(appMemberPath))) return false;
   for (const [, , attributes] of html.matchAll(SCRIPT)) {
     if (!attributes) continue;
     const source = SOURCE.exec(attributes);
     if (!source) continue;
     const url = (source[1] ?? source[2] ?? source[3]).trim().split(/[?#]/, 1)[0];
-    if (url.endsWith(APP_MEMBER_PATH) || url.replace(/\/v\/\d+$/, '').endsWith(MEMBER_PATH)) return true;
+    if ((appMemberPath && url.endsWith(appMemberPath)) || url.replace(/\/v\/\d+$/, '').endsWith(MEMBER_PATH)) return true;
   }
   return false;
 }
@@ -35,10 +34,10 @@ const MEMBER_LOADING = `<style data-member-loading>
 </style>`;
 
 /** Apply after the server access decision and outside all shared HTML caches. */
-export function withMemberFrame(html: string): string {
+export function withMemberFrame(html: string, appMemberPath?: string): string {
   if (PREVIEW.test(html)) return html;
   const marked = html.replace(/<html(?=[\s>])/i, '$& data-member-page');
-  return hasMemberScript(html) ? marked.replace(/<head(?:\s[^>]*)?>/i, '$&' + MEMBER_LOADING) : marked;
+  return hasMemberScript(html, appMemberPath) ? marked.replace(/<head(?:\s[^>]*)?>/i, '$&' + MEMBER_LOADING) : marked;
 }
 
 const GUARDIAN_IMPORT = /^\/api\/imports\/alloro-(?:members-v1|member-(?:portal|application|guardian|base-camp)-v1|events-v2)\.js(?:\/v\/[1-9]\d{0,8})?$/;

@@ -8,14 +8,14 @@ import {
   appBindingForHost, applicationForm, exactHost, generatedName, type AppBinding,
 } from '../services/organization-app.service';
 import { decidePageGate, resolvePostGate, findGatedPost, getMemberForSession, getPageAccess, hashSessionToken, listGatedPosts } from '../services/member-access.service';
-import { APP_CSS, APP_JS } from '../services/organization-app-assets';
+import { appAssetRoot, appRelease, type AppPackage } from '../services/organization-app-releases';
 import { appLesson, appPageSections, cleanAppContent } from '../services/organization-app-content.service';
-import { APP_ASSETS, renderOrganizationAppPage } from '../services/organization-app-page.service';
+import { renderOrganizationAppPage } from '../services/organization-app-page.service';
 import { resolveFormBlocks } from '../services/form.service';
 import { guardianKind, type GuardianKind } from './guardian';
 import { callApp, isCompleteEnvelope, siteHost } from './member-forwarding';
 import { membersRouter } from './members';
-import { REVIEW_API, reviewSessionStatus } from './app-review';
+import { REVIEW_API, reviewSession } from './app-review';
 
 // Managed addresses remain closed even if their access rows have been withdrawn.
 // Other slugs (including public pages such as /member-stories) use their own published access rules.
@@ -137,23 +137,29 @@ function contentPolicy(res: Response, restricted: boolean): string {
 }
 
 /** Only fixed app-owned resources are served at these addresses. No paths are read off disk. */
-function appAsset(res: Response, path: string): void {
-  if (path === APP_ASSETS + 'app.css') res.type('css').send(APP_CSS);
-  else if (path === APP_ASSETS + 'app.js') res.type('js').send(APP_JS);
+function appAsset(res: Response, path: string, pkg: AppPackage): void {
+  const root = appAssetRoot(pkg);
+  if (path === root + 'app.css') res.type('css').send(pkg.css);
+  else if (path === root + 'app.js') res.type('js').send(pkg.js);
   else deny(res);
 }
 
-async function appDocument(req: Request, res: Response, binding: AppBinding, path: string): Promise<void> {
+const ACCOUNT_PATHS = new Set(['/_members/code', '/_members/verify', '/_members/session', '/_members/signout']);
+
+async function appDocument(req: Request, res: Response, binding: AppBinding, path: string, pkg: AppPackage): Promise<void> {
   privateResponse(res);
   if (!binding.appId || !binding.settings || !binding.generation) return deny(res);
   if (MEMBER_API.test(path)) {
+    if (pkg.release.kind !== 'base-camp' && !ACCOUNT_PATHS.has(path)) return deny(res);
     membersRouter(req, res, error => deny(res, error ? 503 : 404));
     return;
   }
   if (!['GET', 'HEAD'].includes(req.method)) return deny(res, 405);
-  if (path.startsWith('/app-assets/')) return appAsset(res, path);
+  if (path.startsWith('/app-assets/')) return appAsset(res, path, pkg);
   if (path === '/' || path === '/members') path = '/member-home';
   if (!safePagePath(path)) return deny(res);
+  const standalone = pkg.release.kind !== 'base-camp';
+  if (standalone && path !== '/member-home' && path !== '/member-login') return deny(res);
   const configured = configuredApplication(binding, path);
   const inquiry = configured && binding.guardianApplication === path;
   let guardian: GuardianKind | undefined;
@@ -194,6 +200,7 @@ async function appDocument(req: Request, res: Response, binding: AppBinding, pat
     if ((rule && decidePageGate({ access: rule, member, isMembersEnabled: true }) !== 'allow') ||
       (post?.access && post.decision !== 'allow')) return deny(res, 403);
     if (member?.guardianRestricted) {
+      if (standalone) return deny(res, 403);
       const kind = await guardianKind(req);
       if (!kind || (kind === 'lesson' && (!post?.access || !binding.coursesEnabled))) return deny(res, 403);
       guardian = kind;
@@ -211,22 +218,22 @@ async function appDocument(req: Request, res: Response, binding: AppBinding, pat
   res.type('html').send(renderOrganizationAppPage({
     path, displayName: binding.displayName, projectId: binding.projectId, apiBaseUrl: getApiBaseUrl(),
     settings: binding.settings, modules: binding.modules, guardian, application, inquiry, content, enrollment, nonce,
-  }));
+  }, pkg));
 }
 
 /** Stay on the website origin and use its ordinary sign-in. Never read website sections or cache a draft. */
 async function reviewDocument(req: Request, res: Response): Promise<void> {
   privateResponse(res);
   if (req.method !== 'GET') return deny(res, 405);
-  const status = await reviewSessionStatus(req);
+  const { status, pkg } = await reviewSession(req);
   if (status === 401) {
     res.redirect(302, buildSignInRedirect('/member-home', '?app-review=1'));
     return;
   }
-  if (status !== 200) return deny(res, status);
+  if (status !== 200 || !pkg) return deny(res, status === 200 ? 503 : status);
   res.type('html').send(renderOrganizationAppPage({
     review: true, nonce: contentPolicy(res, true), apiBaseUrl: getApiBaseUrl(),
-  }));
+  }, pkg));
 }
 
 /** No redirect of write requests, tokens, return URLs or unknown query parameters. */
@@ -244,10 +251,11 @@ export async function organizationAppRoute(req: Request, res: Response, next: Ne
     if (REVIEW_API.test(req.path)) return deny(res);
     const normalized = req.path.replace(/\/+$/, '') || '/';
     const path = managedPath(normalized.toLowerCase()) ? normalized.toLowerCase() : normalized;
-    const available = binding.ready && binding.certificate && binding.hostname && binding.appId;
+    const pkg = appRelease(binding.templateKey, binding.templateVersion);
+    const available = !!pkg && binding.ready && binding.certificate && binding.hostname && binding.appId;
     if (binding.appHost) {
       if (!available || binding.hostname !== host || !canonicalOrigin(req, host)) return deny(res);
-      return await appDocument(req, res, binding, path);
+      return await appDocument(req, res, binding, path, pkg);
     }
 
     if (MEMBER_API.test(path)) return deny(res);
@@ -271,7 +279,7 @@ export async function organizationAppCertificate(req: Request, res: Response, ne
   try {
     const binding = await appBindingForHost(domain);
     if (!binding?.appHost) return next();
-    res.status(binding.certificate ? 200 : 404).end();
+    res.status(binding.certificate && appRelease(binding.templateKey, binding.templateVersion) ? 200 : 404).end();
   } catch {
     deny(res, 503);
   }

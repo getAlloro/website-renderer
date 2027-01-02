@@ -2,6 +2,7 @@
 import type { Request, Response } from 'express';
 import { readMemberToken, resolveVisitorIp } from '../middleware/memberSession';
 import { callApp, fail, isCompleteEnvelope, siteHost, unavailable, type UpstreamCall } from './member-forwarding';
+import { appRelease, LEGACY_REVIEW, type AppPackage } from '../services/organization-app-releases';
 
 export const REVIEW_API = /^\/_members\/app-review(?:\/|$)/i;
 
@@ -27,6 +28,16 @@ function interviewBody(value: unknown): ReviewCall['body'] | null {
   return { action, revision, payload: { questionId, text } };
 }
 
+/** The original signed review response omitted the pin and only supported the original package. */
+function reviewPackage(value: unknown): AppPackage | undefined {
+  if (value === undefined) return LEGACY_REVIEW;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const descriptor = value as Record<string, unknown>;
+  const pkg = appRelease(descriptor.key, descriptor.version);
+  if (pkg?.release.kind === 'base-camp' && descriptor.kind === pkg.release.kind
+    && descriptor.packageRef === pkg.release.packageRef) return pkg;
+}
+
 async function reviewCall(req: Request, token: string, call: ReviewCall) {
   const host = siteHost(req);
   if (!host) return null;
@@ -38,15 +49,17 @@ async function reviewCall(req: Request, token: string, call: ReviewCall) {
   if (call.path === '/app-review/session') {
     const data = result.envelope.data;
     if (!object(data) || data.signedIn !== true || data.appReview !== true) return null;
+    const pkg = reviewPackage(data.release);
+    return pkg ? { ...result, pkg } : null;
   }
   return result;
 }
 
-export async function reviewSessionStatus(req: Request): Promise<number> {
+export async function reviewSession(req: Request): Promise<{ status: number; pkg?: AppPackage }> {
   const token = readMemberToken(req.headers.cookie);
-  if (!token) return 401;
+  if (!token) return { status: 401 };
   const result = await reviewCall(req, token, { method: 'GET', path: '/app-review/session' });
-  return result?.status ?? 503;
+  return result && 'pkg' in result ? { status: result.status, pkg: result.pkg } : { status: result?.status ?? 503 };
 }
 
 /** Mounted after the members router's private headers, same-site JSON check and bounded parser. */
